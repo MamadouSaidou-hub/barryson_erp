@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { AppShell } from '@/components/app-shell'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
+import { STATUT_LOGISTIQUE_LABELS, STATUT_LOGISTIQUE_BADGES } from '@/lib/statut-logistique'
 
 type CommandeRow = {
   id: number
@@ -11,6 +12,9 @@ type CommandeRow = {
   fournisseurName: string
   devise: string
   etat: string
+  statutLogistique: string | null
+  numeroBL: string | null
+  numeroConteneur: string | null
   dateArriveePrevue: string | null
   total: number
 }
@@ -43,10 +47,10 @@ export function RecevoirListView() {
         <div className="table-scroll">
           <table className="data-table">
             <thead>
-              <tr><th>Numéro</th><th>Fournisseur</th><th>Total</th><th>Arrivée prévue</th><th>État</th><th></th></tr>
+              <tr><th>Numéro</th><th>Fournisseur</th><th>Total</th><th>Arrivée prévue</th><th>État</th><th>Expédition</th><th>BL / Conteneur</th><th></th></tr>
             </thead>
             <tbody>
-              {!loading && commandes.length === 0 && <tr><td colSpan={6} className="table-empty">Aucune commande à recevoir.</td></tr>}
+              {!loading && commandes.length === 0 && <tr><td colSpan={8} className="table-empty">Aucune commande à recevoir.</td></tr>}
               {commandes.map((commande) => (
                 <tr key={commande.id} className="clickable-row" onClick={() => (window.location.href = `/recevoir/${commande.id}`)}>
                   <td>{commande.numero}</td>
@@ -54,6 +58,18 @@ export function RecevoirListView() {
                   <td>{formatMoney(commande.total, commande.devise)}</td>
                   <td>{commande.dateArriveePrevue ?? '—'}</td>
                   <td><span className="badge badge-orange">{ETAT_LABELS[commande.etat]}</span></td>
+                  <td>
+                    {commande.statutLogistique ? (
+                      <span className={`badge ${STATUT_LOGISTIQUE_BADGES[commande.statutLogistique]}`}>
+                        {STATUT_LOGISTIQUE_LABELS[commande.statutLogistique]}
+                      </span>
+                    ) : '—'}
+                  </td>
+                  <td style={{ fontSize: 11, color: 'var(--faint)' }}>
+                    {commande.numeroBL && <div>BL : {commande.numeroBL}</div>}
+                    {commande.numeroConteneur && <div>Conteneur : {commande.numeroConteneur}</div>}
+                    {!commande.numeroBL && !commande.numeroConteneur && '—'}
+                  </td>
                   <td><a href={`/recevoir/${commande.id}`} className="btn-ghost">Réceptionner</a></td>
                 </tr>
               ))}

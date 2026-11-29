@@ -1,12 +1,14 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
 import { authClient } from '@/lib/auth-client'
+import { STATUT_LOGISTIQUE_LABELS, STATUT_LOGISTIQUE_BADGES } from '@/lib/statut-logistique'
+import { exportCommandeExcel, exportCommandePdf } from '@/lib/commande-export'
 
 type CommandeRow = {
   id: number
@@ -15,6 +17,7 @@ type CommandeRow = {
   devise: string
   tauxChange: number | null
   etat: string
+  statutLogistique: string | null
   dateArriveePrevue: string | null
   total: number
   totalPaye: number
@@ -193,6 +196,10 @@ function CommandeForm({
       setError('Choisissez un fournisseur.')
       return
     }
+    if (!tauxChange || Number(tauxChange) <= 0) {
+      setError('Indiquez le taux du jour en GNF.')
+      return
+    }
     setSubmitting(true)
     try {
       const result = await onSubmit({
@@ -220,91 +227,142 @@ function CommandeForm({
 
   return (
     <>
-    <form onSubmit={handleSubmit}>
+    <form onSubmit={handleSubmit} className="invoice-doc">
       {error && <p className="form-error">{error}</p>}
 
-      <p className="section-title">1. Produits</p>
-      <div className="form-row">
+      <div className="invoice-doc-header">
+        <div className="form-row">
+          <div className="form-field">
+            <label>Fournisseur</label>
+            <select value={fournisseurId} onChange={(event) => setFournisseurId(Number(event.target.value))}>
+              <option value={0}>— Choisir —</option>
+              {fournisseurs.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
+            <button type="button" className="item-add-link" style={{ padding: '2px 0 0' }} onClick={() => setNewFournisseurOpen(true)}>
+              <Plus size={12} /> Nouveau fournisseur
+            </button>
+          </div>
+          <div className="form-field">
+            <label>Devise</label>
+            <select value={devise} onChange={(event) => setDevise(event.target.value)}>
+              <option value="USD">USD</option>
+              <option value="EUR">EUR</option>
+              <option value="CNY">CNY</option>
+            </select>
+          </div>
+          <div className="form-field">
+            <label>Taux du jour (1 {devise} = ? GNF)</label>
+            <input required type="number" value={tauxChange} onChange={(event) => setTauxChange(event.target.value)} />
+          </div>
+          <div className="form-field">
+            <label>Arrivée prévue (optionnel)</label>
+            <input type="date" value={dateArriveePrevue} onChange={(event) => setDateArriveePrevue(event.target.value)} />
+          </div>
+        </div>
+      </div>
+
+      <div className="invoice-toolbar">
         <div className="form-field">
-          <label>Depuis le catalogue</label>
+          <label>Ajouter depuis le catalogue</label>
           <select value={catalogueChoice} onChange={(event) => setCatalogueChoice(Number(event.target.value))}>
             {catalogue.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           </select>
         </div>
-        <div className="form-field" style={{ justifyContent: 'flex-end', flexDirection: 'row', display: 'flex', alignItems: 'end' }}>
-          <button type="button" className="btn-secondary" onClick={addFromCatalogue} style={{ marginBottom: 14 }}>Ajouter</button>
-        </div>
-      </div>
-      <div className="form-row">
+        <button type="button" className="btn-secondary" onClick={addFromCatalogue}>Ajouter</button>
         <div className="form-field">
           <label>Ou un autre article existant</label>
           <select value={articleChoice} onChange={(event) => setArticleChoice(Number(event.target.value))}>
             {articles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </div>
-        <div className="form-field" style={{ flexDirection: 'row', display: 'flex', alignItems: 'end' }}>
-          <button type="button" className="btn-secondary" onClick={addFromArticle} style={{ marginBottom: 14 }}>Ajouter</button>
+        <button type="button" className="btn-secondary" onClick={addFromArticle}>Ajouter</button>
+        <button type="button" className="item-add-link" onClick={() => setNewProduitOpen(true)}><Plus size={13} /> Autre produit</button>
+      </div>
+
+      <div className="invoice-lines-wrap">
+        <div className="table-scroll">
+          <table className="invoice-lines">
+            <thead>
+              <tr>
+                <th>Produit</th>
+                <th>Finition</th>
+                <th>Qté</th>
+                <th>Prix unitaire</th>
+                <th>Total</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {lignes.map((ligne) => (
+                <tr key={ligne.key}>
+                  <td data-label="Produit">
+                    <input className="invoice-input" value={ligne.nomAffiche} onChange={(event) => updateLigne(ligne.key, { nomAffiche: event.target.value })} />
+                    <input
+                      className="invoice-input invoice-input-sub"
+                      placeholder="Description (optionnel)"
+                      value={ligne.description}
+                      onChange={(event) => updateLigne(ligne.key, { description: event.target.value })}
+                    />
+                  </td>
+                  <td data-label="Finition">
+                    <input className="invoice-input" placeholder="—" value={ligne.finish} onChange={(event) => updateLigne(ligne.key, { finish: event.target.value })} />
+                  </td>
+                  <td data-label="Quantité" className="invoice-col-num">
+                    <input
+                      className="invoice-input invoice-input-num"
+                      type="number"
+                      value={ligne.quantite}
+                      onChange={(event) => updateLigne(ligne.key, { quantite: event.target.value })}
+                    />
+                    <span className="invoice-input-unit">{ligne.unit}</span>
+                  </td>
+                  <td data-label="Prix unitaire" className="invoice-col-num">
+                    <input
+                      className="invoice-input invoice-input-num"
+                      type="number"
+                      value={ligne.prixUnitaire}
+                      onChange={(event) => updateLigne(ligne.key, { prixUnitaire: event.target.value })}
+                    />
+                  </td>
+                  <td data-label="Total" className="invoice-col-total">
+                    {formatMoney((Number(ligne.quantite) || 0) * (Number(ligne.prixUnitaire) || 0), devise)}
+                  </td>
+                  <td data-label="" className="invoice-col-action">
+                    <button type="button" className="invoice-remove-btn" title="Retirer cette ligne" onClick={() => removeLigne(ligne.key)}>
+                      <X size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {lignes.length === 0 && (
+                <tr><td colSpan={6} className="table-empty">Aucune ligne pour l&apos;instant.</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
-      <button type="button" className="item-add-link" onClick={() => setNewProduitOpen(true)}><Plus size={13} /> Autre produit (pas dans la liste)</button>
 
-      {lignes.map((ligne) => (
-        <div key={ligne.key} className="table-panel" style={{ padding: 12, marginBottom: 10 }}>
-          <div className="form-field"><label>Nom</label><input value={ligne.nomAffiche} onChange={(event) => updateLigne(ligne.key, { nomAffiche: event.target.value })} /></div>
-          <div className="form-row">
-            <div className="form-field"><label>Quantité ({ligne.unit})</label><input type="number" value={ligne.quantite} onChange={(event) => updateLigne(ligne.key, { quantite: event.target.value })} /></div>
-            <div className="form-field"><label>Prix unitaire</label><input type="number" value={ligne.prixUnitaire} onChange={(event) => updateLigne(ligne.key, { prixUnitaire: event.target.value })} /></div>
+      <div className="invoice-summary">
+        <div className="invoice-summary-row">
+          <span className="muted-label">Sous-total {hasMissingPrice ? '(prix manquant)' : ''}</span>
+          <strong>{formatMoney(total, devise)}</strong>
+        </div>
+        {Number(tauxChange) > 0 && (
+          <div className="invoice-summary-row">
+            <span className="muted-label">≈ en GNF</span>
+            <span>{formatMoney(total * Number(tauxChange), 'GNF')}</span>
           </div>
-          <div className="form-row">
-            <div className="form-field"><label>Finition (bobines, optionnel)</label><input value={ligne.finish} onChange={(event) => updateLigne(ligne.key, { finish: event.target.value })} /></div>
-            <div className="form-field"><label>Description (optionnel)</label><input value={ligne.description} onChange={(event) => updateLigne(ligne.key, { description: event.target.value })} /></div>
-          </div>
-          <button type="button" className="btn-ghost" onClick={() => removeLigne(ligne.key)}>Retirer cette ligne</button>
-        </div>
-      ))}
-      {lignes.length === 0 && <p className="table-empty">Aucune ligne pour l&apos;instant.</p>}
-
-      <div className="total-row">
-        <span>Total {hasMissingPrice ? '(partiel — prix manquant)' : ''}</span>
-        <strong>
-          {formatMoney(total, devise)}
-          {Number(tauxChange) > 0 && <span style={{ color: 'var(--muted)', fontWeight: 400, marginLeft: 8 }}>≈ {formatMoney(total * Number(tauxChange), 'GNF')}</span>}
-        </strong>
+        )}
       </div>
 
-      <p className="section-title" style={{ marginTop: 20 }}>2. Pour quel fournisseur ?</p>
-      <div className="form-row">
-        <div className="form-field">
-          <label>Fournisseur</label>
-          <select value={fournisseurId} onChange={(event) => setFournisseurId(Number(event.target.value))}>
-            <option value={0}>— Choisir —</option>
-            {fournisseurs.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-        </div>
-        <div className="form-field">
-          <label>Devise</label>
-          <select value={devise} onChange={(event) => setDevise(event.target.value)}>
-            <option value="USD">USD</option>
-            <option value="EUR">EUR</option>
-            <option value="CNY">CNY</option>
-          </select>
-        </div>
-      </div>
-      <button type="button" className="item-add-link" onClick={() => setNewFournisseurOpen(true)}><Plus size={13} /> Nouveau fournisseur</button>
       <button type="button" className="btn-ghost" onClick={() => setMoreOpen((value) => !value)} style={{ display: 'block', marginBottom: 10 }}>
         {moreOpen ? 'Moins d’options' : 'Plus d’options'}
       </button>
       {moreOpen && (
         <div className="form-row">
-          <div className="form-field"><label>Taux du jour en GNF (optionnel)</label><input type="number" value={tauxChange} onChange={(event) => setTauxChange(event.target.value)} /></div>
-          <div className="form-field"><label>Date d&apos;arrivée prévue</label><input type="date" value={dateArriveePrevue} onChange={(event) => setDateArriveePrevue(event.target.value)} /></div>
-        </div>
-      )}
-      {moreOpen && (
-        <>
           <div className="form-field"><label>Référence fournisseur (optionnel)</label><input value={reference} onChange={(event) => setReference(event.target.value)} /></div>
           <div className="form-field"><label>Commentaire (optionnel)</label><input value={commentaire} onChange={(event) => setCommentaire(event.target.value)} /></div>
-        </>
+        </div>
       )}
 
       <div className="form-actions">
@@ -314,7 +372,7 @@ function CommandeForm({
 
       <Modal open={newProduitOpen} onClose={() => setNewProduitOpen(false)} title="Autre produit">
         <NewProduitMiniForm
-          onCreated={(article, catalogueProduit) => {
+          onCreated={(article, catalogueProduit, ligne) => {
             setNewProduitOpen(false)
             setLignes((value) => [
               ...value,
@@ -323,9 +381,9 @@ function CommandeForm({
                 articleId: article.id,
                 catalogueProduitId: catalogueProduit?.id,
                 nomAffiche: article.name,
-                description: '',
-                quantite: '1',
-                prixUnitaire: '',
+                description: ligne.description,
+                quantite: ligne.quantite || '1',
+                prixUnitaire: ligne.prixUnitaire,
                 finish: '',
                 unit: article.unit,
               },
@@ -346,10 +404,21 @@ function CommandeForm({
   )
 }
 
-function NewProduitMiniForm({ onCreated }: { onCreated: (article: { id: number; name: string; unit: string }, catalogueProduit?: { id: number }) => void }) {
+function NewProduitMiniForm({
+  onCreated,
+}: {
+  onCreated: (
+    article: { id: number; name: string; unit: string },
+    catalogueProduit: { id: number } | undefined,
+    ligne: { description: string; quantite: string; prixUnitaire: string },
+  ) => void
+}) {
   const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
   const [level, setLevel] = useState('matiere_premiere')
   const [unit, setUnit] = useState('kg')
+  const [quantite, setQuantite] = useState('1')
+  const [prixUnitaire, setPrixUnitaire] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -368,7 +437,7 @@ function NewProduitMiniForm({ onCreated }: { onCreated: (article: { id: number; 
         setError(json.error ?? 'Une erreur est survenue.')
         return
       }
-      onCreated(json.article, json.catalogueProduit)
+      onCreated(json.article, json.catalogueProduit, { description, quantite, prixUnitaire })
     } finally {
       setSubmitting(false)
     }
@@ -377,7 +446,12 @@ function NewProduitMiniForm({ onCreated }: { onCreated: (article: { id: number; 
   return (
     <form onSubmit={handleSubmit}>
       {error && <p className="form-error">{error}</p>}
-      <div className="form-field"><label>Nom</label><input required value={name} onChange={(event) => setName(event.target.value)} /></div>
+      <div className="form-field"><label>Nom du produit</label><input required value={name} onChange={(event) => setName(event.target.value)} /></div>
+      <div className="form-field"><label>Description (optionnel)</label><input value={description} onChange={(event) => setDescription(event.target.value)} /></div>
+      <div className="form-row">
+        <div className="form-field"><label>Quantité</label><input required type="number" value={quantite} onChange={(event) => setQuantite(event.target.value)} /></div>
+        <div className="form-field"><label>Prix unitaire</label><input type="number" value={prixUnitaire} onChange={(event) => setPrixUnitaire(event.target.value)} /></div>
+      </div>
       <div className="form-row">
         <div className="form-field">
           <label>Type</label>
@@ -395,26 +469,210 @@ function NewProduitMiniForm({ onCreated }: { onCreated: (article: { id: number; 
         </div>
       </div>
       <div className="form-actions">
-        <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? 'Création...' : 'Créer et ajouter'}</button>
+        <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? 'Création...' : 'Ajouter à la commande'}</button>
       </div>
     </form>
   )
 }
 
 type CommandeDetail = {
+  numero: string
+  fournisseurName: string
   fournisseurId: number
   devise: string
   tauxChange: number | null
   dateArriveePrevue: string | null
   reference: string | null
+  factureProformaRef: string | null
+  factureCommercialeRef: string | null
+  numeroBL: string | null
+  numeroConteneur: string | null
   commentaire: string | null
-  lignes: { articleId: number; catalogueProduitId: number | null; articleUnit: string; nomAffiche: string; description: string | null; quantite: number; prixUnitaire: number | null; finish: string | null }[]
+  lignes: {
+    id: number
+    articleId: number
+    catalogueProduitId: number | null
+    articleUnit: string
+    nomAffiche: string
+    description: string | null
+    quantite: number
+    prixUnitaire: number | null
+    finish: string | null
+    quantiteConfirmee: number | null
+    prixUnitaireConfirme: number | null
+  }[]
+}
+
+// Ce que la facture commerciale définitive du fournisseur dit avoir réellement embarqué, par
+// ligne — sert ensuite de référence à la réception pour vérifier que le conteneur correspond
+// exactement à ce document, sans jamais modifier la commande d'origine (§ discussion process).
+function ConfirmerFactureCommercialeForm({ commandeId, onDone }: { commandeId: number; onDone: () => void }) {
+  const [detail, setDetail] = useState<CommandeDetail | null>(null)
+  const [valeurs, setValeurs] = useState<Record<number, { quantite: string; prixUnitaire: string }>>({})
+  const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    fetchJson<{ commande: CommandeDetail }>(`/api/commandes/${commandeId}`).then((res) => {
+      setDetail(res.commande)
+      setValeurs(
+        Object.fromEntries(
+          res.commande.lignes.map((ligne) => [
+            ligne.id,
+            {
+              quantite: String(ligne.quantiteConfirmee ?? ligne.quantite),
+              prixUnitaire: (ligne.prixUnitaireConfirme ?? ligne.prixUnitaire ?? '').toString(),
+            },
+          ]),
+        ),
+      )
+    })
+  }, [commandeId])
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    setSubmitting(true)
+    try {
+      const lignes = Object.entries(valeurs).map(([commandeLigneId, valeur]) => ({
+        commandeLigneId: Number(commandeLigneId),
+        quantite: Number(valeur.quantite),
+        prixUnitaire: valeur.prixUnitaire ? Number(valeur.prixUnitaire) : undefined,
+      }))
+      const res = await fetch(`/api/commandes/${commandeId}/facture-commerciale`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lignes }),
+      })
+      const json = await res.json()
+      if (!res.ok) {
+        setError(json.error ?? 'Une erreur est survenue.')
+        return
+      }
+      onDone()
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (!detail) return <p className="table-empty">Chargement...</p>
+
+  return (
+    <form onSubmit={handleSubmit}>
+      {error && <p className="form-error">{error}</p>}
+      <p className="section-subtitle">
+        Quantité et prix réellement confirmés par la facture commerciale du fournisseur — sert de référence à la réception pour vérifier la conformité du conteneur.
+      </p>
+      <div className="table-panel" style={{ marginBottom: 14 }}>
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr><th>Produit</th><th>Commandé</th><th>Confirmé — Qté</th><th>Confirmé — P.U.</th></tr>
+            </thead>
+            <tbody>
+              {detail.lignes.map((ligne) => (
+                <tr key={ligne.id}>
+                  <td>{ligne.nomAffiche}</td>
+                  <td>{ligne.quantite} {ligne.articleUnit}</td>
+                  <td>
+                    <input
+                      type="number"
+                      style={{ width: 90 }}
+                      value={valeurs[ligne.id]?.quantite ?? ''}
+                      onChange={(event) => setValeurs((value) => ({ ...value, [ligne.id]: { ...value[ligne.id], quantite: event.target.value } }))}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="number"
+                      style={{ width: 90 }}
+                      value={valeurs[ligne.id]?.prixUnitaire ?? ''}
+                      onChange={(event) => setValeurs((value) => ({ ...value, [ligne.id]: { ...value[ligne.id], prixUnitaire: event.target.value } }))}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div className="form-actions">
+        <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? 'Enregistrement...' : 'Confirmer'}</button>
+      </div>
+    </form>
+  )
+}
+
+function SuiviLogistiqueForm({ commandeId, onDone }: { commandeId: number; onDone: () => void }) {
+  const [detail, setDetail] = useState<CommandeDetail | null>(null)
+  const [factureProformaRef, setFactureProformaRef] = useState('')
+  const [factureCommercialeRef, setFactureCommercialeRef] = useState('')
+  const [numeroBL, setNumeroBL] = useState('')
+  const [numeroConteneur, setNumeroConteneur] = useState('')
+  const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    fetchJson<{ commande: CommandeDetail }>(`/api/commandes/${commandeId}`).then((res) => {
+      setDetail(res.commande)
+      setFactureProformaRef(res.commande.factureProformaRef ?? '')
+      setFactureCommercialeRef(res.commande.factureCommercialeRef ?? '')
+      setNumeroBL(res.commande.numeroBL ?? '')
+      setNumeroConteneur(res.commande.numeroConteneur ?? '')
+    })
+  }, [commandeId])
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    setSubmitting(true)
+    try {
+      const res = await fetch(`/api/commandes/${commandeId}/suivi-logistique`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          factureProformaRef: factureProformaRef || undefined,
+          factureCommercialeRef: factureCommercialeRef || undefined,
+          numeroBL: numeroBL || undefined,
+          numeroConteneur: numeroConteneur || undefined,
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok) {
+        setError(json.error ?? 'Une erreur est survenue.')
+        return
+      }
+      onDone()
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (!detail) return <p className="table-empty">Chargement...</p>
+
+  return (
+    <form onSubmit={handleSubmit}>
+      {error && <p className="form-error">{error}</p>}
+      <p className="section-subtitle">Références à renseigner au fil de l&apos;avancement de l&apos;expédition.</p>
+      <div className="form-field"><label>N° facture proforma (optionnel)</label><input value={factureProformaRef} onChange={(event) => setFactureProformaRef(event.target.value)} /></div>
+      <div className="form-field"><label>N° facture commerciale (optionnel)</label><input value={factureCommercialeRef} onChange={(event) => setFactureCommercialeRef(event.target.value)} /></div>
+      <div className="form-row">
+        <div className="form-field"><label>N° BL (optionnel)</label><input value={numeroBL} onChange={(event) => setNumeroBL(event.target.value)} /></div>
+        <div className="form-field"><label>N° conteneur (optionnel)</label><input value={numeroConteneur} onChange={(event) => setNumeroConteneur(event.target.value)} /></div>
+      </div>
+      <div className="form-actions">
+        <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? 'Enregistrement...' : 'Enregistrer le suivi'}</button>
+      </div>
+    </form>
+  )
 }
 
 function PayerFournisseurForm({ commandeId, solde, devise, onDone }: { commandeId: number; solde: number; devise: string; onDone: () => void }) {
   const [montant, setMontant] = useState(solde > 0 ? String(solde) : '')
   const [methode, setMethode] = useState('Virement')
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [reference, setReference] = useState('')
+  const [tauxChange, setTauxChange] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -426,7 +684,7 @@ function PayerFournisseurForm({ commandeId, solde, devise, onDone }: { commandeI
       const res = await fetch(`/api/commandes/${commandeId}/paiements`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ montant, methode, date }),
+        body: JSON.stringify({ montant, methode, date, reference: reference || undefined, tauxChange: tauxChange || undefined }),
       })
       const json = await res.json()
       if (!res.ok) {
@@ -455,7 +713,17 @@ function PayerFournisseurForm({ commandeId, solde, devise, onDone }: { commandeI
           </select>
         </div>
       </div>
-      <div className="form-field"><label>Date</label><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></div>
+      <div className="form-row">
+        <div className="form-field"><label>Date</label><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></div>
+        <div className="form-field">
+          <label>Taux du jour (1 {devise} = ? GNF, optionnel)</label>
+          <input type="number" placeholder="Si différent du taux à la commande" value={tauxChange} onChange={(event) => setTauxChange(event.target.value)} />
+        </div>
+      </div>
+      <div className="form-field">
+        <label>Référence / preuve (optionnel)</label>
+        <input placeholder="N° virement, ID transaction Mobile Money..." value={reference} onChange={(event) => setReference(event.target.value)} />
+      </div>
       <div className="form-actions">
         <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? 'Enregistrement...' : 'Payer'}</button>
       </div>
@@ -504,6 +772,57 @@ function EditCommandeModal({ commandeId, onClose, onDone }: { commandeId: number
   )
 }
 
+// Pas de partage automatique (WhatsApp/WeChat/Email) : on génère un fichier (Excel pour retravailler,
+// PDF pour un rendu facture propre) que l'utilisateur joint lui-même où il veut.
+function ExportCommandeForm({ commandeId }: { commandeId: number }) {
+  const [detail, setDetail] = useState<CommandeDetail | null>(null)
+  const [busy, setBusy] = useState<'pdf' | 'excel' | null>(null)
+
+  useEffect(() => {
+    fetchJson<{ commande: CommandeDetail }>(`/api/commandes/${commandeId}`).then((res) => setDetail(res.commande))
+  }, [commandeId])
+
+  if (!detail) return <p className="table-empty">Chargement...</p>
+
+  return (
+    <div>
+      <p className="section-subtitle">Génère un fichier que tu peux ensuite joindre toi-même sur WhatsApp, WeChat, email...</p>
+      <div className="form-actions" style={{ justifyContent: 'flex-start' }}>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={busy !== null}
+          onClick={async () => {
+            setBusy('pdf')
+            try {
+              await exportCommandePdf(detail)
+            } finally {
+              setBusy(null)
+            }
+          }}
+        >
+          {busy === 'pdf' ? 'Génération...' : 'Télécharger en PDF'}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={busy !== null}
+          onClick={async () => {
+            setBusy('excel')
+            try {
+              await exportCommandeExcel(detail)
+            } finally {
+              setBusy(null)
+            }
+          }}
+        >
+          {busy === 'excel' ? 'Génération...' : 'Télécharger en Excel'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function CommanderView() {
   const { data: session } = authClient.useSession()
   const role = (session?.user as { role?: string })?.role
@@ -515,6 +834,9 @@ export function CommanderView() {
   const [newOpen, setNewOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [payerFor, setPayerFor] = useState<CommandeRow | null>(null)
+  const [suiviFor, setSuiviFor] = useState<CommandeRow | null>(null)
+  const [exportFor, setExportFor] = useState<CommandeRow | null>(null)
+  const [factureCommercialeFor, setFactureCommercialeFor] = useState<CommandeRow | null>(null)
 
   useEffect(() => {
     setLoading(true)
@@ -527,6 +849,8 @@ export function CommanderView() {
     setNewOpen(false)
     setEditingId(null)
     setPayerFor(null)
+    setSuiviFor(null)
+    setFactureCommercialeFor(null)
     setRefreshKey((value) => value + 1)
   }
 
@@ -564,10 +888,10 @@ export function CommanderView() {
         <div className="table-scroll">
           <table className="data-table">
             <thead>
-              <tr><th>Numéro</th><th>Fournisseur</th><th>Total</th><th>Solde dû</th><th>Arrivée prévue</th><th>État</th><th></th></tr>
+              <tr><th>Numéro</th><th>Fournisseur</th><th>Total</th><th>Solde dû</th><th>Arrivée prévue</th><th>État</th><th>Expédition</th><th></th></tr>
             </thead>
             <tbody>
-              {!loading && commandes.length === 0 && <tr><td colSpan={7} className="table-empty">Aucune commande.</td></tr>}
+              {!loading && commandes.length === 0 && <tr><td colSpan={8} className="table-empty">Aucune commande.</td></tr>}
               {commandes.map((commande) => (
                 <tr key={commande.id}>
                   <td>{commande.numero}</td>
@@ -580,6 +904,14 @@ export function CommanderView() {
                   <td>{commande.dateArriveePrevue ?? '—'}</td>
                   <td><span className={`badge ${ETAT_BADGES[commande.etat]}`}>{ETAT_LABELS[commande.etat]}</span></td>
                   <td>
+                    {commande.statutLogistique && (
+                      <span className={`badge ${STATUT_LOGISTIQUE_BADGES[commande.statutLogistique]}`}>
+                        {STATUT_LOGISTIQUE_LABELS[commande.statutLogistique]}
+                      </span>
+                    )}
+                    {!commande.statutLogistique && '—'}
+                  </td>
+                  <td>
                     {!readOnly && commande.etat === 'brouillon' && (
                       <>
                         <button className="btn-ghost" onClick={() => setEditingId(commande.id)}>Modifier</button>
@@ -590,6 +922,13 @@ export function CommanderView() {
                     {!readOnly && commande.etat !== 'brouillon' && commande.etat !== 'annulee' && commande.solde > 0 && (
                       <button className="btn-ghost" onClick={() => setPayerFor(commande)}>Payer</button>
                     )}
+                    {!readOnly && commande.etat !== 'brouillon' && commande.etat !== 'annulee' && (
+                      <button className="btn-ghost" onClick={() => setSuiviFor(commande)}>Références expédition</button>
+                    )}
+                    {!readOnly && commande.etat !== 'brouillon' && commande.etat !== 'annulee' && (
+                      <button className="btn-ghost" onClick={() => setFactureCommercialeFor(commande)}>Confirmer la facture commerciale</button>
+                    )}
+                    <button className="btn-ghost" onClick={() => setExportFor(commande)}>Exporter</button>
                   </td>
                 </tr>
               ))}
@@ -617,8 +956,22 @@ export function CommanderView() {
           <Modal open={payerFor !== null} onClose={() => setPayerFor(null)} title={`Payer — ${payerFor?.numero ?? ''}`}>
             {payerFor && <PayerFournisseurForm commandeId={payerFor.id} solde={payerFor.solde} devise={payerFor.devise} onDone={refresh} />}
           </Modal>
+          <Modal open={suiviFor !== null} onClose={() => setSuiviFor(null)} title={`Références expédition — ${suiviFor?.numero ?? ''}`}>
+            {suiviFor && <SuiviLogistiqueForm commandeId={suiviFor.id} onDone={refresh} />}
+          </Modal>
+          <Modal
+            open={factureCommercialeFor !== null}
+            onClose={() => setFactureCommercialeFor(null)}
+            title={`Confirmer la facture commerciale — ${factureCommercialeFor?.numero ?? ''}`}
+            wide
+          >
+            {factureCommercialeFor && <ConfirmerFactureCommercialeForm commandeId={factureCommercialeFor.id} onDone={refresh} />}
+          </Modal>
         </>
       )}
+      <Modal open={exportFor !== null} onClose={() => setExportFor(null)} title={`Exporter — ${exportFor?.numero ?? ''}`}>
+        {exportFor && <ExportCommandeForm commandeId={exportFor.id} />}
+      </Modal>
     </AppShell>
   )
 }

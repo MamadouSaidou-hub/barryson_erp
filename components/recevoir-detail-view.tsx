@@ -10,7 +10,7 @@ type CommandeDetail = {
   numero: string
   fournisseurName: string
   etat: string
-  lignes: { id: number; nomAffiche: string; articleUnit: string; quantite: number; quantiteAcceptee: number }[]
+  lignes: { id: number; nomAffiche: string; articleUnit: string; quantite: number; quantiteAcceptee: number; quantiteConfirmee: number | null }[]
 }
 
 type LigneState = {
@@ -18,6 +18,7 @@ type LigneState = {
   nomAffiche: string
   unit: string
   commande: number
+  confirmee: number | null
   dejaRecu: number
   reste: number
   quantiteRecue: string
@@ -42,12 +43,16 @@ export function RecevoirDetailView({ commandeId }: { commandeId: number }) {
       setCommande(res.commande)
       setLignes(
         res.commande.lignes.map((ligne) => {
-          const reste = ligne.quantite - ligne.quantiteAcceptee
+          // Référence de conformité : la quantité confirmée par la facture commerciale du
+          // fournisseur si elle a été saisie, sinon la commande d'origine (§ process BL/conteneur).
+          const reference = ligne.quantiteConfirmee ?? ligne.quantite
+          const reste = reference - ligne.quantiteAcceptee
           return {
             commandeLigneId: ligne.id,
             nomAffiche: ligne.nomAffiche,
             unit: ligne.articleUnit,
             commande: ligne.quantite,
+            confirmee: ligne.quantiteConfirmee,
             dejaRecu: ligne.quantiteAcceptee,
             reste,
             quantiteRecue: reste > 0 ? String(reste) : '0',
@@ -136,7 +141,7 @@ export function RecevoirDetailView({ commandeId }: { commandeId: number }) {
         <div className="table-scroll">
           <table className="data-table">
             <thead>
-              <tr><th>Produit</th><th>Commandé</th><th>Déjà reçu</th><th>Reçu</th><th>Statut</th><th></th></tr>
+              <tr><th>Produit</th><th>Commandé</th><th>Facture commerciale</th><th>Déjà reçu</th><th>Reçu</th><th>Statut</th><th></th></tr>
             </thead>
             <tbody>
               {lignes.map((ligne) => (
@@ -144,6 +149,7 @@ export function RecevoirDetailView({ commandeId }: { commandeId: number }) {
                   <tr>
                     <td>{ligne.nomAffiche}</td>
                     <td>{ligne.commande} {ligne.unit}</td>
+                    <td>{ligne.confirmee !== null ? `${ligne.confirmee} ${ligne.unit}` : '—'}</td>
                     <td>{ligne.dejaRecu} {ligne.unit}</td>
                     <td>
                       <input
@@ -166,7 +172,7 @@ export function RecevoirDetailView({ commandeId }: { commandeId: number }) {
                   </tr>
                   {ligne.editing && (
                     <tr>
-                      <td colSpan={6} style={{ background: 'var(--surface-alt)' }}>
+                      <td colSpan={7} style={{ background: 'var(--surface-alt)' }}>
                         <div className="form-row" style={{ margin: '8px 0' }}>
                           <div className="form-field">
                             <label>Quantité conforme à garder ({ligne.unit})</label>

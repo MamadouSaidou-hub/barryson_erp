@@ -37,6 +37,7 @@ import { canAccess, canReadAchats, canReadVentes, hasSalaryAccess, ROLE_LABELS, 
 const navItems = [
   { href: '/', label: 'Accueil', icon: LayoutDashboard, moduleKey: null as string | null },
   { href: '/commander', label: 'Commander', icon: ClipboardList, moduleKey: 'commander_read' as string | null },
+  { href: '/commander/expedition', label: 'Suivi expédition', icon: Truck, moduleKey: 'commander_read' as string | null },
   { href: '/recevoir', label: 'Recevoir', icon: PackageCheck, moduleKey: 'recevoir' as string | null },
   { href: '/stock', label: 'Stock', icon: Package, moduleKey: 'stock' as string | null },
   { href: '/production', label: 'Production', icon: Wrench, moduleKey: 'production' as string | null },

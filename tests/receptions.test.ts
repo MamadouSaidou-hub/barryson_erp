@@ -38,7 +38,7 @@ afterAll(async () => {
 })
 
 async function commandePassee(quantite: number) {
-  const commande = await createCommande({ fournisseurId, devise: 'USD', lignes: [{ articleId, nomAffiche: `Ligne ${runId}`, quantite, prixUnitaire: 100 }] })
+  const commande = await createCommande({ fournisseurId, devise: 'USD', tauxChange: 9500, lignes: [{ articleId, nomAffiche: `Ligne ${runId}`, quantite, prixUnitaire: 100 }] })
   commandeIds.push(commande.id)
   await passerCommande(commande.id, actor)
   const [ligne] = await db.select().from(commandeLignes).where(eq(commandeLignes.commandeId, commande.id))
@@ -57,6 +57,7 @@ describe('createReception', () => {
 
     const [commande] = await db.select().from(commandes).where(eq(commandes.id, commandeId))
     expect(commande.etat).toBe('partiellement_recue')
+    expect(commande.statutLogistique).toBe('arrive_port')
 
     const [niveau] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, articleId))
     expect(niveau.quantite).toBeGreaterThanOrEqual(6)
@@ -79,6 +80,7 @@ describe('createReception', () => {
 
     const [commande] = await db.select().from(commandes).where(eq(commandes.id, commandeId))
     expect(commande.etat).toBe('recue')
+    expect(commande.statutLogistique).toBe('reception_terminee')
   })
 
   it("une ligne non conforme n'entre en stock que pour la quantité acceptée", async () => {
@@ -104,7 +106,7 @@ describe('createReception', () => {
   })
 
   it("refuse de réceptionner une commande qui n'est pas en attente (brouillon)", async () => {
-    const commande = await createCommande({ fournisseurId, devise: 'USD', lignes: [{ articleId, nomAffiche: `Ligne ${runId}`, quantite: 5, prixUnitaire: 100 }] })
+    const commande = await createCommande({ fournisseurId, devise: 'USD', tauxChange: 9500, lignes: [{ articleId, nomAffiche: `Ligne ${runId}`, quantite: 5, prixUnitaire: 100 }] })
     commandeIds.push(commande.id)
     const [ligne] = await db.select().from(commandeLignes).where(eq(commandeLignes.commandeId, commande.id))
 

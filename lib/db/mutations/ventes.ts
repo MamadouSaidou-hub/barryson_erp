@@ -280,7 +280,7 @@ export async function createLivraisonClient(input: { commandeClientId: number; d
 // Paiements
 // ---------------------------------------------------------------------------
 
-export async function enregistrerPaiementClient(commandeClientId: number, input: { montant: number; methode: string; date: string }) {
+export async function enregistrerPaiementClient(commandeClientId: number, input: { montant: number; methode: string; date: string; reference?: string }) {
   if (input.montant <= 0) throw new Error('Le montant doit être strictement positif.')
 
   const [commande] = await db.select().from(commandesClients).where(eq(commandesClients.id, commandeClientId))
@@ -288,7 +288,7 @@ export async function enregistrerPaiementClient(commandeClientId: number, input:
 
   const [paiement] = await db
     .insert(paiementsClients)
-    .values({ commandeClientId, montant: toGnf(input.montant), methode: input.methode, date: input.date })
+    .values({ commandeClientId, montant: toGnf(input.montant), methode: input.methode, date: input.date, reference: input.reference ?? null })
     .returning()
   return paiement
 }

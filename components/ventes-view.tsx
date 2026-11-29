@@ -258,6 +258,7 @@ export function EncaisserForm({ commandeId, solde, onDone }: { commandeId: numbe
   const [montant, setMontant] = useState(solde > 0 ? String(solde) : '')
   const [methode, setMethode] = useState('Espèces')
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [reference, setReference] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -269,7 +270,7 @@ export function EncaisserForm({ commandeId, solde, onDone }: { commandeId: numbe
       const res = await fetch(`/api/ventes-commandes/${commandeId}/paiements`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ montant, methode, date }),
+        body: JSON.stringify({ montant, methode, date, reference: reference || undefined }),
       })
       const json = await res.json()
       if (!res.ok) {
@@ -298,7 +299,13 @@ export function EncaisserForm({ commandeId, solde, onDone }: { commandeId: numbe
           </select>
         </div>
       </div>
-      <div className="form-field"><label>Date</label><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></div>
+      <div className="form-row">
+        <div className="form-field"><label>Date</label><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></div>
+        <div className="form-field">
+          <label>Référence / preuve (optionnel)</label>
+          <input placeholder="N° virement, ID transaction Mobile Money..." value={reference} onChange={(event) => setReference(event.target.value)} />
+        </div>
+      </div>
       <div className="form-actions">
         <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? 'Enregistrement...' : 'Encaisser'}</button>
       </div>

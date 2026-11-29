@@ -35,6 +35,7 @@ async function creerCommande(prixUnitaire: number, devise = 'USD') {
   const commande = await createCommande({
     fournisseurId,
     devise,
+    tauxChange: 9500,
     lignes: [{ articleId, nomAffiche: 'x', quantite: 1, prixUnitaire }],
   })
   commandeIds.push(commande.id)

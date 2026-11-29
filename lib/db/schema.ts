@@ -92,6 +92,12 @@ export const catalogueProduits = pgTable('catalogue_produits', {
 export const commandeEtats = ['brouillon', 'commandee', 'partiellement_recue', 'recue', 'soldee', 'annulee'] as const
 export type CommandeEtat = (typeof commandeEtats)[number]
 
+// Suivi logistique du transport (conteneur chargé → mer → port → réception) : volontairement
+// séparé de `etat` ci-dessus, qui pilote les règles métier (verrouillage des lignes, réception,
+// paiement). Ce statut est purement informatif — glisser-déposer sur l'écran de suivi expédition.
+export const statutsLogistique = ['conteneur_pret', 'en_mer', 'arrive_port', 'reception_terminee'] as const
+export type StatutLogistique = (typeof statutsLogistique)[number]
+
 export const commandes = pgTable(
   'commandes',
   {
@@ -104,13 +110,27 @@ export const commandes = pgTable(
     tauxChange: doublePrecision('taux_change'),
     dateArriveePrevue: text('date_arrivee_prevue'),
     reference: text('reference'),
+    // Suivi logistique : renseignés au fil de l'avancement réel de la commande (proforma reçue,
+    // puis facture commerciale + BL/conteneur une fois les marchandises chargées) — jamais
+    // obligatoires à la création, l'info n'existe pas encore à ce stade.
+    factureProformaRef: text('facture_proforma_ref'),
+    factureCommercialeRef: text('facture_commerciale_ref'),
+    numeroBL: text('numero_bl'),
+    numeroConteneur: text('numero_conteneur'),
+    statutLogistique: text('statut_logistique', { enum: statutsLogistique }),
     commentaire: text('commentaire'),
     // Toujours déduit par le serveur (§5.2 : "jamais choisis à la main") — jamais écrit depuis une
     // valeur venant directement du formulaire de l'UI.
     etat: text('etat', { enum: commandeEtats }).notNull().default('brouillon'),
     ...timestamps,
   },
-  (table) => [check('commandes_etat_check', sql`${table.etat} in ('brouillon','commandee','partiellement_recue','recue','soldee','annulee')`)],
+  (table) => [
+    check('commandes_etat_check', sql`${table.etat} in ('brouillon','commandee','partiellement_recue','recue','soldee','annulee')`),
+    check(
+      'commandes_statut_logistique_check',
+      sql`${table.statutLogistique} is null or ${table.statutLogistique} in ('conteneur_pret','en_mer','arrive_port','reception_terminee')`,
+    ),
+  ],
 )
 
 export const commandeLignes = pgTable(
@@ -141,6 +161,27 @@ export const commandeLignes = pgTable(
     check('commande_lignes_quantite_check', sql`${table.quantite} > 0`),
     check('commande_lignes_prix_check', sql`${table.prixUnitaire} is null or ${table.prixUnitaire} >= 0`),
   ],
+)
+
+// Quantité/prix réellement confirmés par la facture commerciale définitive du fournisseur — peut
+// différer de `commandeLignes.quantite` (la commande d'origine). On garde les deux : la commande
+// d'origine reste la preuve de ce qui a été demandé, cette table devient la référence utilisée à
+// la réception pour vérifier que le conteneur correspond à ce que le fournisseur dit avoir
+// embarqué. Une seule confirmation par ligne de commande (ré-confirmer met à jour, pas d'historique
+// des versions — comme `tarifsClients`, "simplement modifiable").
+export const commandeLignesConfirmees = pgTable(
+  'commande_lignes_confirmees',
+  {
+    id: serial('id').primaryKey(),
+    commandeLigneId: integer('commande_ligne_id')
+      .notNull()
+      .unique()
+      .references(() => commandeLignes.id, { onDelete: 'cascade' }),
+    quantite: doublePrecision('quantite').notNull(),
+    prixUnitaire: doublePrecision('prix_unitaire'),
+    ...timestamps,
+  },
+  (table) => [check('commande_lignes_confirmees_quantite_check', sql`${table.quantite} > 0`)],
 )
 
 export const receptions = pgTable('receptions', {
@@ -471,6 +512,9 @@ export const paiementsClients = pgTable(
     montant: gnf('montant').notNull(),
     methode: text('methode').notNull(),
     date: text('date').notNull(),
+    // Preuve de paiement (§ RH/audit) : numéro de virement, ID de transaction Mobile Money
+    // (Orange Money, etc.) — texte libre, jamais obligatoire (un encaissement cash n'en a pas).
+    reference: text('reference'),
     ...timestamps,
   },
   (table) => [index('paiements_clients_commande_idx').on(table.commandeClientId), check('paiements_clients_montant_check', sql`${table.montant} > 0`)],
@@ -491,6 +535,10 @@ export const paiementsFournisseurs = pgTable(
     montant: doublePrecision('montant').notNull(),
     methode: text('methode').notNull(),
     date: text('date').notNull(),
+    reference: text('reference'),
+    // Taux du jour au moment du règlement — peut différer du taux indicatif pris à la commande
+    // (commandes.tauxChange), le GNF n'étant converti qu'au moment où l'argent part réellement.
+    tauxChange: doublePrecision('taux_change'),
     ...timestamps,
   },
   (table) => [index('paiements_fournisseurs_commande_idx').on(table.commandeId), check('paiements_fournisseurs_montant_check', sql`${table.montant} > 0`)],
@@ -646,6 +694,10 @@ export const commandeLignesRelations = relations(commandeLignes, ({ one, many })
   commande: one(commandes, { fields: [commandeLignes.commandeId], references: [commandes.id] }),
   article: one(articles, { fields: [commandeLignes.articleId], references: [articles.id] }),
   receptionLignes: many(receptionLignes),
+}))
+
+export const commandeLignesConfirmeesRelations = relations(commandeLignesConfirmees, ({ one }) => ({
+  commandeLigne: one(commandeLignes, { fields: [commandeLignesConfirmees.commandeLigneId], references: [commandeLignes.id] }),
 }))
 
 export const receptionsRelations = relations(receptions, ({ one, many }) => ({

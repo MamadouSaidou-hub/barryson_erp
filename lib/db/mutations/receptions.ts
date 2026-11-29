@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
 import { db } from '../client'
-import { commandeLignes, commandes, receptionLignes, receptions } from '../schema'
+import { commandeLignes, commandes, receptionLignes, receptions, statutsLogistique, type StatutLogistique } from '../schema'
 import { finalNumero, placeholderNumero } from '../numero'
 import { insertStockMouvement } from './stock'
 import type { Actor } from './audit'
@@ -96,7 +96,20 @@ export async function createReception(input: ReceptionInput, actor: Actor) {
       .where(eq(commandeLignes.commandeId, input.commandeId))
 
     const nextEtat = totalAccepte <= 0 ? commande.etat : totalAccepte >= totalCommande ? 'recue' : 'partiellement_recue'
-    await tx.update(commandes).set({ etat: nextEtat }).where(eq(commandes.id, input.commandeId))
+
+    // Suivi logistique (§ écran Suivi expédition) : une réception enregistrée prouve que la
+    // marchandise est physiquement arrivée, donc le statut avance tout seul — jamais en arrière,
+    // le glisser-déposer manuel reste possible en plus pour corriger un cas particulier.
+    let nextStatutLogistique = commande.statutLogistique as StatutLogistique | null
+    if (nextEtat === 'recue') {
+      nextStatutLogistique = 'reception_terminee'
+    } else if (totalAccepte > 0) {
+      const currentIndex = commande.statutLogistique ? statutsLogistique.indexOf(commande.statutLogistique as StatutLogistique) : -1
+      const arrivePortIndex = statutsLogistique.indexOf('arrive_port')
+      if (currentIndex < arrivePortIndex) nextStatutLogistique = 'arrive_port'
+    }
+
+    await tx.update(commandes).set({ etat: nextEtat, statutLogistique: nextStatutLogistique }).where(eq(commandes.id, input.commandeId))
 
     return reception
   })

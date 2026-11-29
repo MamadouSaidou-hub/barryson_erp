@@ -1,0 +1,2 @@
+ALTER TABLE "commandes" ADD COLUMN "statut_logistique" text;--> statement-breakpoint
+ALTER TABLE "commandes" ADD CONSTRAINT "commandes_statut_logistique_check" CHECK ("commandes"."statut_logistique" is null or "commandes"."statut_logistique" in ('conteneur_pret','en_mer','arrive_port','reception_terminee'));

@@ -1,6 +1,6 @@
-import { desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, ne, sql } from 'drizzle-orm'
 import { db } from '../client'
-import { articles, commandeLignes, commandes, fournisseurs, paiementsFournisseurs, receptionLignes } from '../schema'
+import { articles, commandeLignes, commandeLignesConfirmees, commandes, fournisseurs, paiementsFournisseurs, receptionLignes } from '../schema'
 
 export async function getCommandesList() {
   const rows = await db
@@ -12,6 +12,9 @@ export async function getCommandesList() {
       devise: commandes.devise,
       tauxChange: commandes.tauxChange,
       etat: commandes.etat,
+      statutLogistique: commandes.statutLogistique,
+      numeroBL: commandes.numeroBL,
+      numeroConteneur: commandes.numeroConteneur,
       dateArriveePrevue: commandes.dateArriveePrevue,
       createdAt: commandes.createdAt,
       total: sql<number>`coalesce(sum(${commandeLignes.quantite} * ${commandeLignes.prixUnitaire}), 0)`,
@@ -24,6 +27,32 @@ export async function getCommandesList() {
     .orderBy(desc(commandes.createdAt))
 
   return rows.map((row) => ({ ...row, solde: row.total - row.totalPaye }))
+}
+
+// Écran "Suivi expédition" (Kanban) : uniquement les commandes effectivement envoyées au
+// fournisseur — avant ça, parler de conteneur/BL n'a pas de sens.
+export async function getCommandesLogistique() {
+  const rows = await db
+    .select({
+      id: commandes.id,
+      numero: commandes.numero,
+      fournisseurName: fournisseurs.name,
+      devise: commandes.devise,
+      etat: commandes.etat,
+      dateArriveePrevue: commandes.dateArriveePrevue,
+      numeroBL: commandes.numeroBL,
+      numeroConteneur: commandes.numeroConteneur,
+      statutLogistique: commandes.statutLogistique,
+      total: sql<number>`coalesce(sum(${commandeLignes.quantite} * ${commandeLignes.prixUnitaire}), 0)`,
+    })
+    .from(commandes)
+    .innerJoin(fournisseurs, eq(commandes.fournisseurId, fournisseurs.id))
+    .leftJoin(commandeLignes, eq(commandeLignes.commandeId, commandes.id))
+    .where(and(ne(commandes.etat, 'brouillon'), ne(commandes.etat, 'annulee')))
+    .groupBy(commandes.id, commandes.fournisseurId, fournisseurs.name)
+    .orderBy(desc(commandes.createdAt))
+
+  return rows
 }
 
 // Agrégat trésorerie (§ comptable) : par devise, ce qui a été commandé vs payé vs reste dû — ces
@@ -55,6 +84,10 @@ export async function getCommandeDetail(id: number) {
       tauxChange: commandes.tauxChange,
       dateArriveePrevue: commandes.dateArriveePrevue,
       reference: commandes.reference,
+      factureProformaRef: commandes.factureProformaRef,
+      factureCommercialeRef: commandes.factureCommercialeRef,
+      numeroBL: commandes.numeroBL,
+      numeroConteneur: commandes.numeroConteneur,
       commentaire: commandes.commentaire,
       etat: commandes.etat,
     })
@@ -75,9 +108,12 @@ export async function getCommandeDetail(id: number) {
       prixUnitaire: commandeLignes.prixUnitaire,
       finish: commandeLignes.finish,
       quantiteAcceptee: sql<number>`coalesce((select sum(${receptionLignes.quantiteAcceptee}) from ${receptionLignes} where ${receptionLignes.commandeLigneId} = ${commandeLignes.id}), 0)`,
+      quantiteConfirmee: commandeLignesConfirmees.quantite,
+      prixUnitaireConfirme: commandeLignesConfirmees.prixUnitaire,
     })
     .from(commandeLignes)
     .innerJoin(articles, eq(commandeLignes.articleId, articles.id))
+    .leftJoin(commandeLignesConfirmees, eq(commandeLignesConfirmees.commandeLigneId, commandeLignes.id))
     .where(eq(commandeLignes.commandeId, id))
 
   return { ...commande, lignes }

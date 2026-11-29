@@ -1,6 +1,6 @@
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { db } from '../client'
-import { catalogueProduits, commandeLignes, commandes, paiementsFournisseurs } from '../schema'
+import { catalogueProduits, commandeLignes, commandeLignesConfirmees, commandes, paiementsFournisseurs, statutsLogistique, type StatutLogistique } from '../schema'
 import { finalNumero, placeholderNumero } from '../numero'
 import { writeAuditLog, type Actor } from './audit'
 
@@ -31,8 +31,23 @@ function assertLignes(lignes: CommandeLigneInput[]) {
   }
 }
 
+// Le franc guinéen est la monnaie locale : tout achat en devise étrangère part d'un montant en
+// GNF converti au taux du jour (jamais l'inverse) — le taux est donc une donnée obligatoire de la
+// commande, pas une option annexe.
+function assertTauxChange(tauxChange: number | undefined) {
+  if (!tauxChange || tauxChange <= 0) throw new Error('Indiquez le taux du jour en GNF.')
+}
+
+export type SuiviLogistiqueInput = {
+  factureProformaRef?: string
+  factureCommercialeRef?: string
+  numeroBL?: string
+  numeroConteneur?: string
+}
+
 export async function createCommande(input: CommandeInput) {
   assertLignes(input.lignes)
+  assertTauxChange(input.tauxChange)
 
   return db.transaction(async (tx) => {
     const [commande] = await tx
@@ -73,6 +88,7 @@ export async function createCommande(input: CommandeInput) {
  * ne peut encore exister puisqu'elle n'a pas été "passée". */
 export async function updateCommande(id: number, input: CommandeInput) {
   assertLignes(input.lignes)
+  assertTauxChange(input.tauxChange)
 
   return db.transaction(async (tx) => {
     const [existing] = await tx.select().from(commandes).where(eq(commandes.id, id)).for('update')
@@ -121,7 +137,44 @@ export async function passerCommande(id: number, actor: Actor) {
     const lignes = await tx.select().from(commandeLignes).where(eq(commandeLignes.commandeId, id))
     if (lignes.length === 0) throw new Error('Ajoutez au moins une ligne avant de passer la commande.')
 
-    const [commande] = await tx.update(commandes).set({ etat: 'commandee' }).where(eq(commandes.id, id)).returning()
+    const [commande] = await tx
+      .update(commandes)
+      .set({ etat: 'commandee', statutLogistique: 'conteneur_pret' })
+      .where(eq(commandes.id, id))
+      .returning()
+
+    await writeAuditLog(tx, {
+      entityType: 'commande',
+      entityId: id,
+      action: 'update',
+      actor,
+      beforeData: existing,
+      afterData: commande,
+    })
+
+    return commande
+  })
+}
+
+// Suivi logistique (glisser-déposer sur l'écran dédié) : statut purement informatif, aucune règle
+// métier n'en dépend — contrairement à `etat`, on peut donc le faire avancer ou reculer librement.
+export async function updateStatutLogistique(id: number, statutLogistique: string, actor: Actor) {
+  if (!statutsLogistique.includes(statutLogistique as StatutLogistique)) {
+    throw new Error('Statut logistique invalide.')
+  }
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(commandes).where(eq(commandes.id, id)).for('update')
+    if (!existing) throw new Error('Commande introuvable.')
+    if (existing.etat === 'brouillon' || existing.etat === 'annulee') {
+      throw new Error('Le suivi logistique n\'est disponible qu\'une fois la commande passée au fournisseur.')
+    }
+
+    const [commande] = await tx
+      .update(commandes)
+      .set({ statutLogistique: statutLogistique as StatutLogistique })
+      .where(eq(commandes.id, id))
+      .returning()
 
     await writeAuditLog(tx, {
       entityType: 'commande',
@@ -161,6 +214,98 @@ export async function annulerCommande(id: number, actor: Actor, reason?: string)
   })
 }
 
+// Suivi logistique : renseigné progressivement une fois la commande passée (proforma reçue, puis
+// facture commerciale + BL/conteneur au chargement) — contrairement aux lignes, ces infos restent
+// modifiables après le passage au fournisseur puisqu'elles n'existent que dans ce cycle.
+export async function updateSuiviLogistique(id: number, input: SuiviLogistiqueInput, actor: Actor) {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(commandes).where(eq(commandes.id, id)).for('update')
+    if (!existing) throw new Error('Commande introuvable.')
+    if (existing.etat === 'annulee') throw new Error('Cette commande est annulée — son suivi logistique n\'est plus modifiable.')
+
+    const [commande] = await tx
+      .update(commandes)
+      .set({
+        factureProformaRef: input.factureProformaRef ?? null,
+        factureCommercialeRef: input.factureCommercialeRef ?? null,
+        numeroBL: input.numeroBL ?? null,
+        numeroConteneur: input.numeroConteneur ?? null,
+      })
+      .where(eq(commandes.id, id))
+      .returning()
+
+    await writeAuditLog(tx, {
+      entityType: 'commande',
+      entityId: id,
+      action: 'update',
+      actor,
+      beforeData: existing,
+      afterData: commande,
+    })
+
+    return commande
+  })
+}
+
+export type ConfirmationLigneInput = { commandeLigneId: number; quantite: number; prixUnitaire?: number }
+
+function assertConfirmationLignes(lignes: ConfirmationLigneInput[]) {
+  if (lignes.length === 0) throw new Error('Ajoutez au moins une ligne confirmée.')
+  for (const ligne of lignes) {
+    if (ligne.quantite <= 0) throw new Error('Chaque quantité confirmée doit être strictement positive.')
+  }
+}
+
+// Confirme ce que la facture commerciale définitive du fournisseur dit avoir réellement embarqué
+// (quantité/prix par ligne de la commande d'origine) — sert ensuite de référence à la réception
+// pour vérifier la conformité du conteneur, sans jamais écraser la commande d'origine qui reste la
+// preuve de ce qui a été demandé. Remplace systématiquement toute confirmation précédente (pas
+// d'historique de versions, comme `tarifsClients`).
+export async function confirmerFactureCommerciale(commandeId: number, lignes: ConfirmationLigneInput[], actor: Actor) {
+  assertConfirmationLignes(lignes)
+
+  return db.transaction(async (tx) => {
+    const [commande] = await tx.select().from(commandes).where(eq(commandes.id, commandeId)).for('update')
+    if (!commande) throw new Error('Commande introuvable.')
+    if (commande.etat === 'brouillon' || commande.etat === 'annulee') {
+      throw new Error('La facture commerciale ne peut être confirmée qu\'une fois la commande passée au fournisseur.')
+    }
+
+    const commandeLignesExistantes = await tx.select().from(commandeLignes).where(eq(commandeLignes.commandeId, commandeId))
+    const commandeLigneIds = new Set(commandeLignesExistantes.map((ligne) => ligne.id))
+    for (const ligne of lignes) {
+      if (!commandeLigneIds.has(ligne.commandeLigneId)) throw new Error('Ligne de commande introuvable.')
+    }
+
+    const commandeLigneIdsArray = commandeLignesExistantes.map((ligne) => ligne.id)
+    const avant = await tx.select().from(commandeLignesConfirmees).where(inArray(commandeLignesConfirmees.commandeLigneId, commandeLigneIdsArray))
+
+    await tx.delete(commandeLignesConfirmees).where(inArray(commandeLignesConfirmees.commandeLigneId, commandeLigneIdsArray))
+    const confirmees = await tx
+      .insert(commandeLignesConfirmees)
+      .values(
+        lignes.map((ligne) => ({
+          commandeLigneId: ligne.commandeLigneId,
+          quantite: ligne.quantite,
+          prixUnitaire: ligne.prixUnitaire ?? null,
+        })),
+      )
+      .returning()
+
+    await writeAuditLog(tx, {
+      entityType: 'commande',
+      entityId: commandeId,
+      action: 'update',
+      actor,
+      reason: 'Confirmation de la facture commerciale',
+      beforeData: avant,
+      afterData: confirmees,
+    })
+
+    return confirmees
+  })
+}
+
 // Utilisé par l'écran Commander pour proposer un libellé/prix par défaut quand une ligne est
 // ajoutée depuis le catalogue (§5.2 point 1).
 export async function getCatalogueDefaults(catalogueProduitId: number) {
@@ -170,15 +315,26 @@ export async function getCatalogueDefaults(catalogueProduitId: number) {
 
 // Symétrique de enregistrerPaiementClient (lib/db/mutations/ventes.ts) : qui porte la commande
 // (resp_stock/dg/admin) saisit le paiement au fournisseur ; le comptable reste lecteur.
-export async function enregistrerPaiementFournisseur(commandeId: number, input: { montant: number; methode: string; date: string }) {
+export async function enregistrerPaiementFournisseur(
+  commandeId: number,
+  input: { montant: number; methode: string; date: string; reference?: string; tauxChange?: number },
+) {
   if (input.montant <= 0) throw new Error('Le montant doit être strictement positif.')
+  if (input.tauxChange !== undefined && input.tauxChange <= 0) throw new Error('Le taux du jour doit être strictement positif.')
 
   const [commande] = await db.select().from(commandes).where(eq(commandes.id, commandeId))
   if (!commande) throw new Error('Commande introuvable.')
 
   const [paiement] = await db
     .insert(paiementsFournisseurs)
-    .values({ commandeId, montant: input.montant, methode: input.methode, date: input.date })
+    .values({
+      commandeId,
+      montant: input.montant,
+      methode: input.methode,
+      date: input.date,
+      reference: input.reference ?? null,
+      tauxChange: input.tauxChange ?? null,
+    })
     .returning()
   return paiement
 }
