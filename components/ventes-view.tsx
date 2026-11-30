@@ -8,6 +8,7 @@ import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
 import { authClient } from '@/lib/auth-client'
+import { exportVenteExcel, exportVentePdf, type VenteExport } from '@/lib/vente-export'
 
 type CommandeRow = {
   id: number
@@ -314,6 +315,58 @@ export function EncaisserForm({ commandeId, solde, onDone }: { commandeId: numbe
   )
 }
 
+// Pas de partage automatique (WhatsApp/WeChat/Email) : on génère un fichier (Excel pour retravailler,
+// PDF pour un rendu facture propre) que l'utilisateur joint lui-même où il veut — même principe que
+// l'export des commandes fournisseur (lib/commande-export.ts).
+function ExportVenteForm({ commandeId }: { commandeId: number }) {
+  const [vente, setVente] = useState<VenteExport | null>(null)
+  const [busy, setBusy] = useState<'pdf' | 'excel' | null>(null)
+
+  useEffect(() => {
+    fetchJson<{ commande: VenteExport }>(`/api/ventes-commandes/${commandeId}`).then((res) => setVente(res.commande))
+  }, [commandeId])
+
+  if (!vente) return <p className="table-empty">Chargement...</p>
+
+  return (
+    <div>
+      <p className="section-subtitle">Génère un fichier que tu peux ensuite joindre toi-même sur WhatsApp, WeChat, email...</p>
+      <div className="form-actions" style={{ justifyContent: 'flex-start' }}>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={busy !== null}
+          onClick={async () => {
+            setBusy('pdf')
+            try {
+              await exportVentePdf(vente)
+            } finally {
+              setBusy(null)
+            }
+          }}
+        >
+          {busy === 'pdf' ? 'Génération...' : 'Télécharger en PDF'}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={busy !== null}
+          onClick={async () => {
+            setBusy('excel')
+            try {
+              await exportVenteExcel(vente)
+            } finally {
+              setBusy(null)
+            }
+          }}
+        >
+          {busy === 'excel' ? 'Génération...' : 'Télécharger en Excel'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function VentesView() {
   const { data: session } = authClient.useSession()
   const role = (session?.user as { role?: string })?.role
@@ -325,6 +378,7 @@ export function VentesView() {
   const [newOpen, setNewOpen] = useState(false)
   const [livrerFor, setLivrerFor] = useState<CommandeRow | null>(null)
   const [encaisserFor, setEncaisserFor] = useState<CommandeRow | null>(null)
+  const [exportFor, setExportFor] = useState<CommandeRow | null>(null)
 
   useEffect(() => {
     setLoading(true)
@@ -337,6 +391,7 @@ export function VentesView() {
     setNewOpen(false)
     setLivrerFor(null)
     setEncaisserFor(null)
+    setExportFor(null)
     setRefreshKey((value) => value + 1)
   }
 
@@ -396,6 +451,7 @@ export function VentesView() {
                     {!readOnly && commande.solde > 0 && commande.etat !== 'brouillon' && commande.etat !== 'annulee' && (
                       <button className="btn-ghost" onClick={() => setEncaisserFor(commande)}>Encaisser</button>
                     )}
+                    <button className="btn-ghost" onClick={() => setExportFor(commande)}>Exporter</button>
                   </td>
                 </tr>
               ))}
@@ -425,6 +481,9 @@ export function VentesView() {
           </Modal>
         </>
       )}
+      <Modal open={exportFor !== null} onClose={() => setExportFor(null)} title={`Exporter — ${exportFor?.numero ?? ''}`}>
+        {exportFor && <ExportVenteForm commandeId={exportFor.id} />}
+      </Modal>
     </AppShell>
   )
 }

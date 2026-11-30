@@ -61,8 +61,12 @@ export async function drawInvoiceHeader(doc: jsPDF, opts: { title: string; metaL
   doc.setFontSize(8.5)
   doc.setTextColor(...INVOICE_ACCENT)
   doc.text(companyInfo.tagline.toUpperCase(), textX, afterNameY + 5)
+  // Adresse, téléphone, e-mail chacun sur leur propre ligne plutôt qu'entassés sur une seule —
+  // plus lisible, surtout avec deux numéros de téléphone.
   doc.setTextColor(...INVOICE_MUTED)
-  doc.text(`${companyInfo.address}  ·  ${companyInfo.phone}  ·  ${companyInfo.email}`, textX, afterNameY + 10)
+  const contactLines = [companyInfo.address, companyInfo.phone, companyInfo.email]
+  contactLines.forEach((line, index) => doc.text(line, textX, afterNameY + 10 + index * 4.5))
+  const afterContactY = afterNameY + 10 + (contactLines.length - 1) * 4.5
 
   doc.setFontSize(16)
   doc.setTextColor(...INVOICE_INK)
@@ -71,7 +75,7 @@ export async function drawInvoiceHeader(doc: jsPDF, opts: { title: string; metaL
   doc.setTextColor(...INVOICE_MUTED)
   opts.metaLines.forEach((line, index) => doc.text(line, pageWidth - 14, 26 + index * 5, { align: 'right' }))
 
-  const headerBottomY = Math.max(afterNameY + 10, 26 + opts.metaLines.length * 5)
+  const headerBottomY = Math.max(afterContactY, 26 + opts.metaLines.length * 5)
   return { pageWidth, headerBottomY }
 }
 

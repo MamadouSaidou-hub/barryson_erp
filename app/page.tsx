@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation'
 import { getSessionContext } from '@/lib/session'
-import { canAccess, canReadVentes } from '@/lib/permissions'
+import { canAccess, canReadAchats, canReadVentes } from '@/lib/permissions'
 import { HomeView } from '@/components/home-view'
 
 // Tableau de bord §5.1 : tuiles + alertes + opérations en cours, adapté au profil connecté —
@@ -17,11 +17,13 @@ export default async function Page() {
       userName={ctx.userName}
       access={{
         commander: canAccess(ctx.role, 'commander'),
+        commanderRead: canReadAchats(ctx.role),
         recevoir: canAccess(ctx.role, 'recevoir'),
         stock: canAccess(ctx.role, 'stock'),
         production: canAccess(ctx.role, 'production'),
         doctorRewinder: canAccess(ctx.role, 'doctor_rewinder'),
         ventes: canAccess(ctx.role, 'ventes'),
+        ventesRead: canReadVentes(ctx.role),
         creances: canReadVentes(ctx.role),
         reglages: canAccess(ctx.role, 'reglages'),
       }}

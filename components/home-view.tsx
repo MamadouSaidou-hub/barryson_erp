@@ -9,11 +9,16 @@ import { formatMoney, formatQuantity } from '@/lib/format'
 
 type Access = {
   commander: boolean
+  // Lecture seule (§3 : le comptable "voit" Ventes/Créances/Achats sans jamais saisir) — distinct
+  // de `commander`/`ventes` ci-dessous, qui gardent leur sens d'origine (accès en écriture) pour
+  // les boutons d'action rapide ("Nouvelle commande"...), qui ne doivent pas apparaître pour lui.
+  commanderRead: boolean
   recevoir: boolean
   stock: boolean
   production: boolean
   doctorRewinder: boolean
   ventes: boolean
+  ventesRead: boolean
   creances: boolean
   reglages: boolean
 }
@@ -76,7 +81,7 @@ export function HomeView({ userName, access }: { userName: string; access: Acces
       fetchJson<{ items: StockRow[] }>('/api/stock').then((res) => setStock(res.items))
       fetchJson<{ mouvements: Mouvement[] }>('/api/stock/mouvements').then((res) => setMouvements(res.mouvements))
     }
-    if (access.commander || access.recevoir) {
+    if (access.commanderRead || access.recevoir) {
       fetchJson<{ commandes: CommandeAchatRow[] }>('/api/commandes').then((res) => setCommandesAchat(res.commandes))
     }
     if (access.production) {
@@ -89,14 +94,14 @@ export function HomeView({ userName, access }: { userName: string; access: Acces
         setDrDossiers(res.dossiers)
       })
     }
-    if (access.ventes) {
+    if (access.ventesRead) {
       fetchJson<{ commandes: CommandeClientRow[] }>('/api/ventes-commandes').then((res) => setCommandesClients(res.commandes))
       fetchJson<{ clients: PerformanceClient[] }>('/api/clients/performance').then((res) => setPerformanceClients(res.clients))
     }
     if (access.creances) {
       fetchJson<{ creances: Creance[] }>('/api/creances').then((res) => setCreances(res.creances))
     }
-  }, [access.stock, access.commander, access.recevoir, access.production, access.doctorRewinder, access.ventes, access.creances])
+  }, [access.stock, access.commander, access.commanderRead, access.recevoir, access.production, access.doctorRewinder, access.ventes, access.ventesRead, access.creances])
 
   const stockAlerts = stock?.filter((item) => item.negatif || item.presqueFini) ?? []
   const commandesAchatEnRoute = commandesAchat?.filter((c) => c.etat === 'commandee' || c.etat === 'partiellement_recue') ?? []
@@ -112,14 +117,27 @@ export function HomeView({ userName, access }: { userName: string; access: Acces
 
   const taches = [
     stock && stockAlerts.length > 0 && { label: `${stockAlerts.length} article(s) de stock à surveiller`, href: '/stock' },
-    commandesAchat && commandesAchatEnRetard.length > 0 && { label: `${commandesAchatEnRetard.length} commande(s) arrivée prévue dépassée — à contrôler`, href: '/recevoir' },
+    commandesAchat &&
+      commandesAchatEnRetard.length > 0 && {
+        label: `${commandesAchatEnRetard.length} commande(s) arrivée prévue dépassée — à contrôler`,
+        href: access.recevoir ? '/recevoir' : '/commander',
+      },
     drDossiers && drDossiersAnciens.length > 0 && { label: `${drDossiersAnciens.length} dossier(s) Doctor Rewinder ouverts depuis plus de ${DOCTOR_REWINDER_ALERTE_JOURS} jours`, href: '/doctor-rewinder' },
     besoins && besoins.length > 0 && { label: `${besoins.length} produit(s) en rupture face à la demande client — fabrication à prévoir`, href: '/production' },
     creances && creancesEnRetard.length > 0 && { label: `${creancesEnRetard.length} créance(s) client en retard`, href: '/creances' },
     performanceClients && clientsProchesDuPlafond.length > 0 && { label: `${clientsProchesDuPlafond.length} client(s) proche(s) de leur plafond d'encours`, href: '/ventes/clients' },
   ].filter(Boolean) as { label: string; href: string }[]
 
-  const aucunModule = !access.stock && !access.commander && !access.recevoir && !access.production && !access.doctorRewinder && !access.ventes && !access.creances
+  const aucunModule =
+    !access.stock &&
+    !access.commander &&
+    !access.commanderRead &&
+    !access.recevoir &&
+    !access.production &&
+    !access.doctorRewinder &&
+    !access.ventes &&
+    !access.ventesRead &&
+    !access.creances
 
   return (
     <AppShell breadcrumb="Barryson" section="Accueil">
@@ -144,8 +162,8 @@ export function HomeView({ userName, access }: { userName: string; access: Acces
             {stock && stockAlerts.length > 0 && <p className="metric-helper">{stockAlerts.length} à surveiller</p>}
           </Link>
         )}
-        {(access.commander || access.recevoir) && (
-          <Link href="/recevoir" className="metric-card" style={{ textDecoration: 'none', display: 'block' }}>
+        {(access.commanderRead || access.recevoir) && (
+          <Link href={access.recevoir ? '/recevoir' : '/commander'} className="metric-card" style={{ textDecoration: 'none', display: 'block' }}>
             <div className="metric-topline"><div className="metric-icon metric-icon-orange"><ClipboardList size={15} /></div></div>
             <p className="metric-label">Commandes en route</p>
             <p className="metric-value">{commandesAchat ? commandesAchatEnRoute.length : '—'}</p>
@@ -167,7 +185,7 @@ export function HomeView({ userName, access }: { userName: string; access: Acces
             {drIndicateurs && <p className="metric-helper">{drIndicateurs.encoursCount} en cours</p>}
           </Link>
         )}
-        {access.ventes && (
+        {access.ventesRead && (
           <Link href="/ventes" className="metric-card" style={{ textDecoration: 'none', display: 'block' }}>
             <div className="metric-topline"><div className="metric-icon metric-icon-blue"><ShoppingCart size={15} /></div></div>
             <p className="metric-label">Commandes clients en cours</p>
@@ -220,11 +238,11 @@ export function HomeView({ userName, access }: { userName: string; access: Acces
           </div>
         )}
 
-        {(access.commander || access.recevoir) && (
+        {(access.commanderRead || access.recevoir) && (
           <div className="table-panel">
             <div style={{ padding: '16px 18px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <p className="section-title" style={{ margin: 0 }}>Commandes en route</p>
-              <Link href="/recevoir" className="text-link">Recevoir</Link>
+              <Link href={access.recevoir ? '/recevoir' : '/commander'} className="text-link">{access.recevoir ? 'Recevoir' : 'Commander'}</Link>
             </div>
             <div className="table-scroll">
               <table className="data-table">
@@ -269,7 +287,7 @@ export function HomeView({ userName, access }: { userName: string; access: Acces
           </div>
         )}
 
-        {access.ventes && (
+        {access.ventesRead && (
           <div className="table-panel">
             <div style={{ padding: '16px 18px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <p className="section-title" style={{ margin: 0 }}>Commandes clients en cours</p>
