@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 
 type Employe = {
@@ -174,6 +175,7 @@ export function EmployesView() {
               <tr><th>Code</th><th>Nom</th><th>Poste</th><th>Téléphone</th><th>E-mail</th><th>Embauché le</th><th>Statut</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={8} />}
               {!loading && employes.length === 0 && <tr><td colSpan={8} className="table-empty">Aucun employé. Cliquez sur "Nouvel employé" pour en créer un.</td></tr>}
               {employes.map((employe) => (
                 <tr key={employe.id}>

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 
 type Article = {
@@ -192,6 +193,7 @@ export function ArticlesFournisseursView() {
               <tr><th>Code</th><th>Nom</th><th>Niveau</th><th>Unité</th><th>Seuil min</th><th>Statut</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={7} />}
               {!loading && articles.length === 0 && <tr><td colSpan={7} className="table-empty">Aucun article.</td></tr>}
               {articles.map((article) => (
                 <tr key={article.id}>

@@ -27,7 +27,17 @@ const COLONNES: { key: string; label: string }[] = [
   { key: 'reception_terminee', label: STATUT_LOGISTIQUE_LABELS.reception_terminee },
 ]
 
-function CommandeCard({ commande, draggable, onDragStart }: { commande: CommandeLogistique; draggable: boolean; onDragStart: (event: React.DragEvent) => void }) {
+function CommandeCard({
+  commande,
+  draggable,
+  onDragStart,
+  onChangeStatut,
+}: {
+  commande: CommandeLogistique
+  draggable: boolean
+  onDragStart: (event: React.DragEvent) => void
+  onChangeStatut: (statutLogistique: string) => void
+}) {
   const receptionnable = commande.etat === 'commandee' || commande.etat === 'partiellement_recue'
   return (
     <div
@@ -42,6 +52,19 @@ function CommandeCard({ commande, draggable, onDragStart }: { commande: Commande
       {commande.dateArriveePrevue && <p style={{ margin: '4px 0 0', fontSize: 11, color: 'var(--faint)' }}>Arrivée prévue : {commande.dateArriveePrevue}</p>}
       {commande.numeroBL && <p style={{ margin: '4px 0 0', fontSize: 11, color: 'var(--faint)' }}>BL : {commande.numeroBL}</p>}
       {commande.numeroConteneur && <p style={{ margin: '2px 0 0', fontSize: 11, color: 'var(--faint)' }}>Conteneur : {commande.numeroConteneur}</p>}
+      {draggable && (
+        // Alternative au glisser-déposer (ne fonctionne pas au doigt sur mobile/tablette) —
+        // même action, juste un autre déclencheur, toujours disponible.
+        <select
+          value={commande.statutLogistique ?? 'conteneur_pret'}
+          onChange={(event) => onChangeStatut(event.target.value)}
+          style={{ marginTop: 8, width: '100%', height: 32, fontSize: 11 }}
+        >
+          {COLONNES.map((colonne) => (
+            <option key={colonne.key} value={colonne.key}>{colonne.label}</option>
+          ))}
+        </select>
+      )}
       {receptionnable && (
         <a href={`/recevoir/${commande.id}`} className="btn-ghost" style={{ display: 'inline-block', marginTop: 8, padding: '4px 8px', fontSize: 11 }}>
           Réceptionner →
@@ -123,13 +146,21 @@ export function SuiviExpeditionView() {
                 <span className="badge badge-muted">{items.length}</span>
               </div>
               <div style={{ minHeight: 80, padding: 4, border: '1px dashed var(--border)', borderRadius: 9 }}>
-                {items.length === 0 && <p className="table-empty" style={{ padding: 16 }}>Aucune commande</p>}
+                {loading &&
+                  Array.from({ length: 2 }).map((_, index) => (
+                    <div key={index} className="table-panel" style={{ padding: 12, marginBottom: 10 }}>
+                      <span className="skeleton-block" style={{ width: '60%', height: 13, marginBottom: 8 }} />
+                      <span className="skeleton-block" style={{ width: '40%', height: 10 }} />
+                    </div>
+                  ))}
+                {!loading && items.length === 0 && <p className="table-empty" style={{ padding: 16 }}>Aucune commande</p>}
                 {items.map((commande) => (
                   <CommandeCard
                     key={commande.id}
                     commande={commande}
                     draggable={!readOnly}
                     onDragStart={(event) => event.dataTransfer.setData('text/plain', String(commande.id))}
+                    onChangeStatut={(statutLogistique) => moveTo(commande.id, statutLogistique)}
                   />
                 ))}
               </div>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
 import { EncaisserForm } from '@/components/ventes-view'
@@ -156,6 +157,7 @@ export function CreancesView() {
           <table className="data-table">
             <thead><tr><th>Numéro</th><th>Client</th><th>Date</th><th>Échéance</th><th>Solde</th><th></th></tr></thead>
             <tbody>
+              {loading && <SkeletonRows columns={6} />}
               {!loading && creances.length === 0 && <tr><td colSpan={6} className="table-empty">Aucune créance en cours.</td></tr>}
               {creances.map((creance) => (
                 <tr key={creance.id}>

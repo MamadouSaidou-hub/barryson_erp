@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { AppShell } from '@/components/app-shell'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
 import { STATUT_LOGISTIQUE_LABELS, STATUT_LOGISTIQUE_BADGES } from '@/lib/statut-logistique'
@@ -50,6 +51,7 @@ export function RecevoirListView() {
               <tr><th>Numéro</th><th>Fournisseur</th><th>Total</th><th>Arrivée prévue</th><th>État</th><th>Expédition</th><th>BL / Conteneur</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={8} />}
               {!loading && commandes.length === 0 && <tr><td colSpan={8} className="table-empty">Aucune commande à recevoir.</td></tr>}
               {commandes.map((commande) => (
                 <tr key={commande.id} className="clickable-row" onClick={() => (window.location.href = `/recevoir/${commande.id}`)}>

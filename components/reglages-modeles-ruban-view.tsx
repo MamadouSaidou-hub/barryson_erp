@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 
 type ArticleOption = { id: number; name: string; level: string; unit: string; active: boolean }
@@ -286,6 +287,7 @@ export function ModelesRubanView() {
               <tr><th>Nom</th><th>Famille</th><th>Dimensions</th><th>Pièces/tour</th><th>Pièces/carton</th><th>Groupage</th><th>Bobine</th><th>Produit fini</th><th>Statut</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={10} />}
               {!loading && modeles.length === 0 && <tr><td colSpan={10} className="table-empty">Aucun modèle de ruban.</td></tr>}
               {modeles.map((modele) => (
                 <tr key={modele.id}>

@@ -357,6 +357,17 @@ export function ProductionView() {
       </div>
 
       <div className="store-card-grid">
+        {loading && Array.from({ length: 6 }).map((_, index) => (
+          <article className="store-card skeleton-card" key={index}>
+            <div className="store-card-head">
+              <span className="skeleton-block" style={{ width: 36, height: 36, borderRadius: 9 }} />
+              <div style={{ flex: 1 }}>
+                <span className="skeleton-block" style={{ width: '70%', height: 13 }} />
+                <span className="skeleton-block" style={{ width: '50%', height: 10, marginTop: 6 }} />
+              </div>
+            </div>
+          </article>
+        ))}
         {!loading && fabrications.length === 0 && <p className="table-empty">Aucune fabrication pour l&apos;instant.</p>}
         {fabrications.map((fabrication) => (
           <article className="store-card" key={fabrication.id}>

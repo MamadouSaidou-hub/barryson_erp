@@ -5,6 +5,8 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Banknote,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Download,
   FileText,
@@ -140,6 +142,9 @@ export function AppShell({
 }) {
   const pathname = usePathname()
   const [menuOpen, setMenuOpen] = useState(false)
+  // Replié par défaut, sauf si on est déjà sur une page Réglages — sinon le lien actif se
+  // retrouverait caché à l'arrivée sur la page.
+  const [reglagesOpen, setReglagesOpen] = useState(() => reglagesItems.some((item) => pathname === item.href))
   const { data: session } = authClient.useSession()
   const role = ((session?.user as { role?: string })?.role ?? 'resp_stock') as Role
 
@@ -165,8 +170,19 @@ export function AppShell({
               <item.icon />{item.label}
             </Link>
           ))}
-          {reglagesItems.some((item) => visible(item.moduleKey)) && <p className="nav-caption nav-caption-spaced">RÉGLAGES</p>}
-          {reglagesItems.filter((item) => visible(item.moduleKey)).map((item) => (
+          {reglagesItems.some((item) => visible(item.moduleKey)) && (
+            <button
+              type="button"
+              className="nav-link nav-caption-spaced"
+              style={{ fontSize: 9, letterSpacing: '.11em', fontWeight: 700, color: 'var(--faint)', textTransform: 'uppercase', minHeight: 28, padding: '0 12px', justifyContent: 'space-between' }}
+              onClick={() => setReglagesOpen((value) => !value)}
+              aria-expanded={reglagesOpen}
+            >
+              RÉGLAGES
+              {reglagesOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            </button>
+          )}
+          {reglagesOpen && reglagesItems.filter((item) => visible(item.moduleKey)).map((item) => (
             <Link key={item.href} className={`nav-link ${pathname === item.href ? 'active' : ''}`} href={item.href}>
               <item.icon />{item.label}
             </Link>

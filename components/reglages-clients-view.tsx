@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
 
@@ -262,6 +263,7 @@ export function ClientsView() {
               <tr><th>Code</th><th>Nom</th><th>Segment</th><th>Zone</th><th>Délai paiement</th><th>Plafond d&apos;encours</th><th>Statut</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={8} />}
               {!loading && clients.length === 0 && <tr><td colSpan={8} className="table-empty">Aucun client. Cliquez sur &quot;Nouveau client&quot; pour en créer un.</td></tr>}
               {clients.map((client) => (
                 <tr key={client.id}>

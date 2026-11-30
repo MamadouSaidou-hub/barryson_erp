@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
 
@@ -160,6 +161,7 @@ export function SalairesView() {
               <tr><th>Nom</th><th>Poste</th><th>Salaire de base</th><th>Payé ce mois</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={5} />}
               {!loading && salaires.length === 0 && <tr><td colSpan={5} className="table-empty">Aucun employé.</td></tr>}
               {salaires.map((row) => (
                 <tr key={row.employeId}>

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 
 type CatalogueRow = {
@@ -168,6 +169,7 @@ export function ProduitsFournisseurView() {
               <tr><th>Libellé</th><th>Finition</th><th>Référence fournisseur</th><th>Article</th><th>Prix habituel</th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={5} />}
               {!loading && catalogue.length === 0 && <tr><td colSpan={5} className="table-empty">Aucun produit dans le catalogue.</td></tr>}
               {catalogue.map((row) => (
                 <tr key={row.id}>

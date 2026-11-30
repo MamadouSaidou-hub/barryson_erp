@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
 import { authClient } from '@/lib/auth-client'
@@ -374,6 +375,7 @@ export function VentesView() {
               <tr><th>Numéro</th><th>Client</th><th>Total</th><th>Solde</th><th>État</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={6} />}
               {!loading && commandes.length === 0 && <tr><td colSpan={6} className="table-empty">Aucune commande.</td></tr>}
               {commandes.map((commande) => (
                 <tr key={commande.id}>

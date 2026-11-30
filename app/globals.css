@@ -1,13 +1,13 @@
 @import 'tailwindcss';
 
 :root {
-  --background: #f7f9fc; --foreground: #15171a; --card: #ffffff; --border: #e3e9f1; --muted: #6f7d90; --primary: #5b8134;
+  --background: #f7f9fc; --foreground: #15171a; --card: #ffffff; --border: #e3e9f1; --muted: #64718a; --primary: #5b8134;
   /* Vert exact du logo (cercle "BS") — réservé aux zones décoratives sans texte dessus : à
      #8cc750 le contraste avec du texte blanc n'est que de 2:1 (sous le minimum AA de 4.5:1), donc
      jamais utilisé comme fond de bouton. --primary est ce même vert assombri à 65% (ratio 4.53:1). */
   --brand-accent: #8cc750;
   --green: #2e9e3f; --orange: #f0a020; --blue: #3b82c4; --red: #d1453d;
-  --ink: #17191c; --text: #384656; --faint: #8a99aa; --surface-alt: #f4f7fa; --surface-hover: #fafbfd; --divider: #f0f3f6;
+  --ink: #17191c; --text: #384656; --faint: #67748a; --surface-alt: #f4f7fa; --surface-hover: #fafbfd; --divider: #f0f3f6;
   --tint-primary: color-mix(in srgb, var(--primary) 12%, var(--card));
   --tint-green: color-mix(in srgb, var(--green) 15%, var(--card));
   --tint-orange: color-mix(in srgb, var(--orange) 20%, var(--card));
@@ -62,7 +62,7 @@ button, a, select { -webkit-tap-highlight-color: transparent; }
 .breadcrumb span { color: var(--faint); font-size: 10px; }
 .breadcrumb strong { font-size: 13px; color: var(--ink); }
 .topbar-actions, .filter-row { display: flex; align-items: center; gap: 11px; }
-.export-button { height: 35px; border: 1px solid var(--border); border-radius: 6px; color: var(--primary); background: var(--card); display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 11px; font-weight: 700; cursor: pointer; }
+.export-button { height: 40px; border: 1px solid var(--border); border-radius: 6px; color: var(--primary); background: var(--card); display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 11px; font-weight: 700; cursor: pointer; }
 .mobile-menu { display: none; border: 0; background: transparent; color: var(--muted); width: 34px; height: 34px; }
 .page-body { padding: 30px 40px 48px; max-width: 1400px; margin: 0 auto; }
 .page-heading { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 26px; gap: 18px; }
@@ -82,10 +82,6 @@ button, a, select { -webkit-tap-highlight-color: transparent; }
 .metric-value { font-size: 18px; font-weight: 750; letter-spacing: -.4px; margin: 0; color: var(--ink); }
 .metric-helper { color: var(--faint); font-size: 9px; margin: 6px 0 0; }
 .toolbar-panel { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 16px 18px; margin-bottom: 16px; display: flex; align-items: center; gap: 11px; flex-wrap: wrap; }
-.toolbar-search { position: relative; flex: 1; min-width: 200px; }
-.toolbar-search svg { position: absolute; left: 11px; top: 10px; width: 14px; color: var(--faint); }
-.toolbar-search input { width: 100%; border: 1px solid var(--border); border-radius: 6px; height: 35px; padding: 0 11px 0 33px; font-size: 11px; outline: none; background: var(--card); color: var(--ink); }
-.select-wrap select { appearance: none; border: 1px solid var(--border); background: var(--card); border-radius: 6px; height: 35px; min-width: 130px; padding: 0 11px; color: var(--text); font-size: 10px; outline: none; cursor: pointer; }
 .table-panel { background: var(--card); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
 .table-scroll { overflow-x: auto; }
 table.data-table { width: 100%; border-collapse: collapse; font-size: 11px; }
@@ -122,7 +118,7 @@ table.data-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .skeleton-card { display: flex; flex-direction: column; }
 .skeleton-card .skeleton-block { border-radius: 6px; }
 .filter-chip-row { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-.filter-chip { border: 1px solid var(--border); background: var(--card); color: var(--muted); font-size: 11px; font-weight: 700; padding: 7px 14px; border-radius: 16px; cursor: pointer; min-height: 32px; }
+.filter-chip { border: 1px solid var(--border); background: var(--card); color: var(--muted); font-size: 11px; font-weight: 700; padding: 7px 14px; border-radius: 16px; cursor: pointer; min-height: 36px; }
 .filter-chip.active { background: var(--tint-primary); border-color: var(--primary); color: var(--primary); }
 .btn-primary { height: 40px; border: 0; border-radius: 6px; background: var(--primary); color: white; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 11px; font-weight: 700; cursor: pointer; }
 .btn-primary:disabled { opacity: .55; cursor: not-allowed; }
@@ -182,9 +178,25 @@ table.invoice-lines { width: 100%; border-collapse: collapse; font-size: 12px; }
   .invoice-lines, .invoice-lines tbody, .invoice-lines tr, .invoice-lines td { display: block; width: 100%; }
   .invoice-lines tr { padding: 10px 12px; border-bottom: 1px solid var(--border); }
   .invoice-lines tbody tr:last-child { border-bottom: 0; }
-  .invoice-lines td { border-bottom: 0; padding: 2px 0; }
+  .invoice-lines td { border-bottom: 0; padding: 4px 0; }
+  /* Le <thead> disparaît sur mobile — sans ça, chaque champ redevient anonyme : on ne sait plus
+     lequel est la quantité ou le prix. Même pattern que .data-table td::before. */
+  .invoice-lines td[data-label]:not([data-label=""])::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--faint);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    margin-bottom: 3px;
+  }
   .invoice-lines td.invoice-col-total { text-align: left; padding-top: 4px; }
   .invoice-lines td.invoice-col-action { text-align: left; }
+  /* Cibles tactiles plus confortables qu'en desktop (30px/20px), où le rendu compact "facture"
+     reste volontaire. */
+  .invoice-lines input.invoice-input { height: 40px; font-size: 13px; }
+  .invoice-lines input.invoice-input-sub { height: 30px; font-size: 11px; }
 }
 @media (max-width: 640px) { .form-row, .item-row-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) { .sidebar { width: 210px; } .topbar, .page-body { padding-left: 24px; padding-right: 24px; } .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

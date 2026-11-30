@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Clock, Percent, Stethoscope } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 
 type Dossier = {
@@ -131,6 +132,7 @@ export function DoctorRewinderView() {
               <tr><th>Fabrication</th><th>Envoyé</th><th>Récupéré</th><th>Perdu</th><th>Statut</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={6} />}
               {!loading && dossiers.length === 0 && <tr><td colSpan={6} className="table-empty">Aucun dossier Doctor Rewinder.</td></tr>}
               {dossiers.map((dossier) => (
                 <tr key={dossier.id}>

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
 
@@ -222,6 +223,7 @@ export function FournisseursView() {
               <tr><th>Code</th><th>Nom</th><th>Pays</th><th>Téléphone</th><th>E-mail</th><th>Commandes</th><th>Statut</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={8} />}
               {!loading && fournisseurs.length === 0 && <tr><td colSpan={8} className="table-empty">Aucun fournisseur. Cliquez sur "Nouveau fournisseur" pour en créer un.</td></tr>}
               {fournisseurs.map((fournisseur) => (
                 <tr key={fournisseur.id}>

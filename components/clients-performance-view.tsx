@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { AppShell } from '@/components/app-shell'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
+import { SkeletonRows } from '@/components/skeleton-rows'
 
 type PerformanceClient = {
   clientId: number
@@ -53,6 +54,7 @@ export function ClientsPerformanceView() {
               <tr><th>Client</th><th>CA cumulé</th><th>Panier moyen</th><th>Commandes</th><th>Dernière commande</th><th>Encours</th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={6} />}
               {!loading && clients.length === 0 && <tr><td colSpan={6} className="table-empty">Aucun client.</td></tr>}
               {clients.map((client) => (
                 <tr key={client.clientId}>

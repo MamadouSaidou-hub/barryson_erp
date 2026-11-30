@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { Plus, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { MoreVertical, Plus, X } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Modal } from '@/components/modal'
+import { SkeletonRows } from '@/components/skeleton-rows'
 import { fetchJson } from '@/lib/fetch-json'
 import { formatMoney } from '@/lib/format'
 import { authClient } from '@/lib/auth-client'
@@ -823,6 +824,65 @@ function ExportCommandeForm({ commandeId }: { commandeId: number }) {
   )
 }
 
+// Regroupe les actions secondaires (documents/suivi, pas le flux principal Modifier/Passer/Payer)
+// dans un seul menu — sinon la cellule finit avec jusqu'à 4 boutons "ghost" à plat, dense sur
+// desktop et qui déborde une fois la table empilée en cartes sur mobile.
+function RowActionsMenu({ items }: { items: { label: string; onClick: () => void }[] }) {
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function handleClickOutside(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [open])
+
+  if (items.length === 0) return null
+
+  return (
+    <div ref={containerRef} style={{ position: 'relative', display: 'inline-block' }}>
+      <button type="button" className="btn-ghost" onClick={() => setOpen((value) => !value)} aria-label="Plus d'actions">
+        <MoreVertical size={14} />
+      </button>
+      {open && (
+        <div
+          style={{
+            position: 'absolute',
+            top: '100%',
+            right: 0,
+            zIndex: 20,
+            background: 'var(--card)',
+            border: '1px solid var(--border)',
+            borderRadius: 6,
+            marginTop: 4,
+            overflow: 'hidden',
+            boxShadow: '0 4px 14px rgba(16,25,41,.18)',
+            minWidth: 220,
+          }}
+        >
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              className="nav-link"
+              style={{ borderRadius: 0, whiteSpace: 'nowrap' }}
+              onClick={() => {
+                setOpen(false)
+                item.onClick()
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function CommanderView() {
   const { data: session } = authClient.useSession()
   const role = (session?.user as { role?: string })?.role
@@ -891,6 +951,7 @@ export function CommanderView() {
               <tr><th>Numéro</th><th>Fournisseur</th><th>Total</th><th>Solde dû</th><th>Arrivée prévue</th><th>État</th><th>Expédition</th><th></th></tr>
             </thead>
             <tbody>
+              {loading && <SkeletonRows columns={8} />}
               {!loading && commandes.length === 0 && <tr><td colSpan={8} className="table-empty">Aucune commande.</td></tr>}
               {commandes.map((commande) => (
                 <tr key={commande.id}>
@@ -911,7 +972,7 @@ export function CommanderView() {
                     )}
                     {!commande.statutLogistique && '—'}
                   </td>
-                  <td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
                     {!readOnly && commande.etat === 'brouillon' && (
                       <>
                         <button className="btn-ghost" onClick={() => setEditingId(commande.id)}>Modifier</button>
@@ -922,13 +983,17 @@ export function CommanderView() {
                     {!readOnly && commande.etat !== 'brouillon' && commande.etat !== 'annulee' && commande.solde > 0 && (
                       <button className="btn-ghost" onClick={() => setPayerFor(commande)}>Payer</button>
                     )}
-                    {!readOnly && commande.etat !== 'brouillon' && commande.etat !== 'annulee' && (
-                      <button className="btn-ghost" onClick={() => setSuiviFor(commande)}>Références expédition</button>
-                    )}
-                    {!readOnly && commande.etat !== 'brouillon' && commande.etat !== 'annulee' && (
-                      <button className="btn-ghost" onClick={() => setFactureCommercialeFor(commande)}>Confirmer la facture commerciale</button>
-                    )}
-                    <button className="btn-ghost" onClick={() => setExportFor(commande)}>Exporter</button>
+                    <RowActionsMenu
+                      items={[
+                        ...(!readOnly && commande.etat !== 'brouillon' && commande.etat !== 'annulee'
+                          ? [
+                              { label: 'Références expédition', onClick: () => setSuiviFor(commande) },
+                              { label: 'Confirmer la facture commerciale', onClick: () => setFactureCommercialeFor(commande) },
+                            ]
+                          : []),
+                        { label: 'Exporter', onClick: () => setExportFor(commande) },
+                      ]}
+                    />
                   </td>
                 </tr>
               ))}
