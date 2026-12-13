@@ -24,7 +24,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const modele = await updateModeleRuban(modeleId, {
       name: typeof body.name === 'string' ? body.name.trim() : undefined,
       largeurMm: body.largeurMm !== undefined ? Number(body.largeurMm) : undefined,
-      longueurRouleauM: body.longueurRouleauM !== undefined ? Number(body.longueurRouleauM) : undefined,
+      longueurRouleauM: body.longueurRouleauM === '' ? null : body.longueurRouleauM !== undefined ? Number(body.longueurRouleauM) : undefined,
       piecesParTour: body.piecesParTour !== undefined ? Number(body.piecesParTour) : undefined,
       piecesParCarton: body.piecesParCarton !== undefined ? Number(body.piecesParCarton) : undefined,
       piecesParPaquet: body.piecesParPaquet === '' ? null : body.piecesParPaquet !== undefined ? Number(body.piecesParPaquet) : undefined,

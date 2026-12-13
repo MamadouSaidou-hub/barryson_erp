@@ -297,6 +297,17 @@ export type ModeleRubanFamille = (typeof modeleRubanFamilles)[number]
 // Simplement modifiable pour l'instant (pas d'historique de versions — §12 "Production en
 // version simple d'emblée"). `active` joue le même rôle de désactivation que pour
 // Articles/Fournisseurs.
+//
+// Les mêmes colonnes servent aux trois familles, avec un sens différent selon le cas (évite une
+// table séparée par famille pour un besoin aussi proche) :
+// - `longueurRouleauM` : longueur (m) d'une pièce finie à refendre depuis la bobine mère — n'a de
+//   sens que pour `famille = 'bopp'` (nullable, requis seulement pour cette famille, validé en
+//   mutation). MSK et PVC n'ont pas de notion de refendage continu.
+// - `piecesParTour` : pièces obtenues par tour de refendage (BOPP), OU pièces produites par bobine
+//   standard (MSK), OU pièces produites par barre (PVC électrique) — même rôle arithmétique,
+//   unité physique différente.
+// - `bobineArticleId` : l'article consommé comme matière engagée — bobine BOPP, bobine MSK
+//   standard, ou barre PVC selon la famille.
 export const modelesRuban = pgTable(
   'modeles_ruban',
   {
@@ -304,9 +315,14 @@ export const modelesRuban = pgTable(
     name: text('name').notNull(),
     famille: text('famille', { enum: modeleRubanFamilles }).notNull(),
     largeurMm: doublePrecision('largeur_mm').notNull(),
-    longueurRouleauM: doublePrecision('longueur_rouleau_m').notNull(),
+    longueurRouleauM: doublePrecision('longueur_rouleau_m'),
     piecesParTour: integer('pieces_par_tour').notNull(),
     piecesParCarton: integer('pieces_par_carton').notNull(),
+    // Pièces conformes non conditionnées en carton complet, reportées d'une fabrication à l'autre
+    // de ce modèle (§ cahier des charges : "les pièces conformes restantes peuvent compléter des
+    // cartons lors des prochaines productions"). Mis à jour uniquement par
+    // `enregistrerResultatFabrication`, jamais ailleurs.
+    reliquatPieces: integer('reliquat_pieces').notNull().default(0),
     // Étape de groupage réelle (pièces regroupées en paquet puis filmées au plastique rétractable
     // avant la mise en carton) — nullable : c'est l'usine qui décide si/comment elle regroupe pour
     // chaque modèle, pas un chiffre figé dans le code. Tant que l'un des deux n'est pas renseigné,
@@ -334,11 +350,68 @@ export const modelesRuban = pgTable(
   (table) => [
     check('modeles_ruban_famille_check', sql`${table.famille} in ('bopp','pvc_electrique','masquage')`),
     check('modeles_ruban_largeur_check', sql`${table.largeurMm} > 0`),
-    check('modeles_ruban_longueur_check', sql`${table.longueurRouleauM} > 0`),
+    check('modeles_ruban_longueur_check', sql`${table.longueurRouleauM} is null or ${table.longueurRouleauM} > 0`),
     check('modeles_ruban_pieces_par_tour_check', sql`${table.piecesParTour} > 0`),
     check('modeles_ruban_pieces_par_carton_check', sql`${table.piecesParCarton} > 0`),
+    check('modeles_ruban_reliquat_check', sql`${table.reliquatPieces} >= 0`),
     check('modeles_ruban_pieces_par_paquet_check', sql`${table.piecesParPaquet} is null or ${table.piecesParPaquet} > 0`),
     check('modeles_ruban_plastique_kg_check', sql`${table.plastiqueKgParPaquet} is null or ${table.plastiqueKgParPaquet} > 0`),
+  ],
+)
+
+// Bobines BOPP (§3 de la fiche client) : suivi individuel d'une bobine physique reçue, distinct de
+// l'article générique qu'elle incarne — plusieurs bobines du même article peuvent avoir des
+// poids/métrages réels différents et doivent rester identifiables séparément (lot + n° fournisseur).
+export const bobineFinitions = ['jaune_transparent', 'transparent_clair', 'or_transparent', 'kaki_simple', 'imprime'] as const
+export type BobineFinition = (typeof bobineFinitions)[number]
+
+export const bobineCouleursImpression = ['rouge', 'noir', 'bleu'] as const
+export type BobineCouleurImpression = (typeof bobineCouleursImpression)[number]
+
+// `disponible` = jamais engagée (compte dans le stock agrégé de l'article) ; `en_fabrication` =
+// engagée sur une fabrication ouverte ; `entamee` = utilisée au moins une fois, métrage restant non
+// mesuré donc non fiable pour une prévision (sortie du compte "disponible", mais réutilisable) ;
+// `epuisee` = plus aucun métrage exploitable.
+export const bobineStatuts = ['disponible', 'en_fabrication', 'entamee', 'epuisee'] as const
+export type BobineStatut = (typeof bobineStatuts)[number]
+
+export const bobinesBopp = pgTable(
+  'bobines_bopp',
+  {
+    id: serial('id').primaryKey(),
+    articleId: integer('article_id')
+      .notNull()
+      .references(() => articles.id, { onDelete: 'restrict' }),
+    numeroLot: text('numero_lot').notNull(),
+    numeroFournisseur: text('numero_fournisseur').notNull(),
+    // `${numeroLot}-${numeroFournisseur}` calculé et stocké à l'insertion (lib/db/mutations/bobines.ts)
+    // pour éviter de le recalculer partout où une bobine est affichée.
+    identifiantInterne: text('identifiant_interne').notNull().unique(),
+    poidsKg: doublePrecision('poids_kg').notNull(),
+    metragePropre: doublePrecision('metrage_propre').notNull(),
+    finition: text('finition', { enum: bobineFinitions }).notNull(),
+    // Requis seulement si finition = 'imprime' — validé en mutation, pas en CHECK SQL (une
+    // contrainte CHECK inter-colonnes ajoute de la rigidité pour un cas simple à valider en code).
+    couleurImpression: text('couleur_impression', { enum: bobineCouleursImpression }),
+    // La fiche cite les modules 45/48/70 "communiqués" sans garantir l'exhaustivité — texte libre
+    // plutôt qu'un enum fermé qui casserait dès qu'un nouveau module apparaît.
+    module: text('module').notNull(),
+    statut: text('statut', { enum: bobineStatuts }).notNull().default('disponible'),
+    dateReception: text('date_reception').notNull(),
+    commentaire: text('commentaire'),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('bobines_bopp_lot_fournisseur_idx').on(table.numeroLot, table.numeroFournisseur),
+    index('bobines_bopp_article_idx').on(table.articleId),
+    check('bobines_bopp_poids_check', sql`${table.poidsKg} > 0`),
+    check('bobines_bopp_metrage_check', sql`${table.metragePropre} > 0`),
+    check(
+      'bobines_bopp_finition_check',
+      sql`${table.finition} in ('jaune_transparent','transparent_clair','or_transparent','kaki_simple','imprime')`,
+    ),
+    check('bobines_bopp_couleur_impression_check', sql`${table.couleurImpression} is null or ${table.couleurImpression} in ('rouge','noir','bleu')`),
+    check('bobines_bopp_statut_check', sql`${table.statut} in ('disponible','en_fabrication','entamee','epuisee')`),
   ],
 )
 
@@ -359,6 +432,13 @@ export const fabrications = pgTable(
       .notNull()
       .references(() => modelesRuban.id, { onDelete: 'restrict' }),
     metrageEngage: doublePrecision('metrage_engage').notNull(),
+    // Nullable : seule la famille 'bopp' engage une bobine individuelle (§1 du plan Production) —
+    // 'pvc_electrique'/'masquage' restent sur le stock agrégé par article, comportement inchangé.
+    bobineId: integer('bobine_id').references(() => bobinesBopp.id, { onDelete: 'restrict' }),
+    // Capturé à l'engagement : vrai si la bobine sortait du compte "disponible" (donc un mouvement
+    // de stock a été émis) — nécessaire pour savoir, à l'annulation, s'il faut restituer ce
+    // mouvement ou simplement remettre la bobine à son statut antérieur sans toucher au stock.
+    bobinePremiereUtilisation: boolean('bobine_premiere_utilisation'),
     dateDebut: text('date_debut').notNull(),
     etat: text('etat', { enum: fabricationEtats }).notNull().default('ouverte'),
     toursTotal: integer('tours_total'),
@@ -366,6 +446,10 @@ export const fabrications = pgTable(
     piecesDefectueusesSupp: integer('pieces_defectueuses_supp'),
     piecesDoctorRewinder: integer('pieces_doctor_rewinder'),
     piecesPerdues: integer('pieces_perdues'),
+    // Snapshot de `modelesRuban.reliquatPieces` au moment du résultat — un fait d'entrée (pas une
+    // valeur dérivée) qui permet de rederiver `cartonsReel`/l'écart d'une fabrication passée de
+    // façon déterministe, même après que le reliquat du modèle a continué d'évoluer depuis.
+    reliquatAvant: integer('reliquat_avant'),
     dateResultat: text('date_resultat'),
     ...timestamps,
   },
@@ -712,11 +796,17 @@ export const receptionLignesRelations = relations(receptionLignes, ({ one }) => 
 
 export const fabricationsRelations = relations(fabrications, ({ one, many }) => ({
   modeleRuban: one(modelesRuban, { fields: [fabrications.modeleRubanId], references: [modelesRuban.id] }),
+  bobine: one(bobinesBopp, { fields: [fabrications.bobineId], references: [bobinesBopp.id] }),
   doctorRewinderDossiers: many(doctorRewinderDossiers),
 }))
 
 export const doctorRewinderDossiersRelations = relations(doctorRewinderDossiers, ({ one }) => ({
   fabrication: one(fabrications, { fields: [doctorRewinderDossiers.fabricationId], references: [fabrications.id] }),
+}))
+
+export const bobinesBoppRelations = relations(bobinesBopp, ({ one, many }) => ({
+  article: one(articles, { fields: [bobinesBopp.articleId], references: [articles.id] }),
+  fabrications: many(fabrications),
 }))
 
 export const commandesClientsRelations = relations(commandesClients, ({ one, many }) => ({

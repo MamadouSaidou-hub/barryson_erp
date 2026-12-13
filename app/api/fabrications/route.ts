@@ -22,12 +22,15 @@ export async function POST(request: NextRequest) {
   const modeleRubanId = Number(body.modeleRubanId)
   const metrageEngage = Number(body.metrageEngage)
   const dateDebut = typeof body.dateDebut === 'string' && body.dateDebut ? body.dateDebut : new Date().toISOString().slice(0, 10)
+  // Requis seulement pour un modèle de famille 'bopp' — tranché par createFabrication, pas ici.
+  const bobineId = body.bobineId !== undefined && body.bobineId !== null ? Number(body.bobineId) : undefined
 
   if (!Number.isFinite(modeleRubanId)) return NextResponse.json({ error: 'Choisissez un modèle de ruban.' }, { status: 400 })
   if (!Number.isFinite(metrageEngage) || metrageEngage <= 0) return NextResponse.json({ error: 'Le métrage engagé doit être positif.' }, { status: 400 })
+  if (bobineId !== undefined && !Number.isFinite(bobineId)) return NextResponse.json({ error: 'Bobine invalide.' }, { status: 400 })
 
   try {
-    const fabrication = await createFabrication({ modeleRubanId, metrageEngage, dateDebut }, { userId: ctx.userId, userName: ctx.userName })
+    const fabrication = await createFabrication({ modeleRubanId, bobineId, metrageEngage, dateDebut }, { userId: ctx.userId, userName: ctx.userName })
     return NextResponse.json({ fabrication }, { status: 201 })
   } catch (error) {
     return NextResponse.json({ error: toApiErrorMessage(error) }, { status: 400 })

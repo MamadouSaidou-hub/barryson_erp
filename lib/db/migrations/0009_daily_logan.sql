@@ -1,0 +1,1 @@
+DROP TABLE "entrees_directes_produit_fini" CASCADE;

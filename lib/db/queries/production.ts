@@ -1,6 +1,6 @@
-import { asc, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray } from 'drizzle-orm'
 import { db } from '../client'
-import { articles, doctorRewinderDossiers, fabrications, modelesRuban } from '../schema'
+import { articles, bobinesBopp, doctorRewinderDossiers, fabrications, modelesRuban, stockNiveaux } from '../schema'
 import { calculerPrevision, calculerResultat } from '../mutations/production'
 
 export async function getModelesRubanList() {
@@ -15,6 +15,7 @@ export async function getModelesRubanList() {
       piecesParCarton: modelesRuban.piecesParCarton,
       piecesParPaquet: modelesRuban.piecesParPaquet,
       plastiqueKgParPaquet: modelesRuban.plastiqueKgParPaquet,
+      reliquatPieces: modelesRuban.reliquatPieces,
       finish: modelesRuban.finish,
       moule: modelesRuban.moule,
       bobineArticleId: modelesRuban.bobineArticleId,
@@ -41,6 +42,7 @@ export async function getFabricationsList() {
       numero: fabrications.numero,
       modeleRubanId: fabrications.modeleRubanId,
       modeleNom: modelesRuban.name,
+      famille: modelesRuban.famille,
       produitFiniArticleId: modelesRuban.produitFiniArticleId,
       tubeArticleId: modelesRuban.tubeArticleId,
       cartonArticleId: modelesRuban.cartonArticleId,
@@ -51,6 +53,10 @@ export async function getFabricationsList() {
       plastiqueKgParPaquet: modelesRuban.plastiqueKgParPaquet,
       longueurRouleauM: modelesRuban.longueurRouleauM,
       metrageEngage: fabrications.metrageEngage,
+      bobineId: fabrications.bobineId,
+      bobineIdentifiant: bobinesBopp.identifiantInterne,
+      reliquatAvant: fabrications.reliquatAvant,
+      modeleReliquatPieces: modelesRuban.reliquatPieces,
       dateDebut: fabrications.dateDebut,
       etat: fabrications.etat,
       toursTotal: fabrications.toursTotal,
@@ -62,10 +68,12 @@ export async function getFabricationsList() {
     })
     .from(fabrications)
     .innerJoin(modelesRuban, eq(fabrications.modeleRubanId, modelesRuban.id))
+    .leftJoin(bobinesBopp, eq(fabrications.bobineId, bobinesBopp.id))
     .orderBy(desc(fabrications.dateDebut))
 
   return rows.map((row) => {
     const prevision = calculerPrevision({
+      famille: row.famille,
       metrageEngage: row.metrageEngage,
       longueurRouleauM: row.longueurRouleauM,
       piecesParTour: row.piecesParTour,
@@ -90,6 +98,9 @@ export async function getFabricationsList() {
             piecesTheoriques: prevision.piecesTheoriques,
             piecesParPaquet: row.piecesParPaquet,
             plastiqueKgParPaquet: row.plastiqueKgParPaquet,
+            // Fait historique : le reliquat au moment de CETTE séance, pas la valeur courante du
+            // modèle (qui a continué d'évoluer depuis) — cf. `fabrications.reliquatAvant`.
+            reliquatAvant: row.reliquatAvant ?? 0,
           })
         : null
 
@@ -145,4 +156,82 @@ export async function getDoctorRewinderIndicateurs() {
 // les articles liés (bobine, tube, carton, produit fini).
 export async function getArticleOptionsByLevel() {
   return db.select({ id: articles.id, name: articles.name, level: articles.level, unit: articles.unit, active: articles.active }).from(articles)
+}
+
+// Bobines sélectionnables pour une nouvelle fabrication BOPP : jamais 'en_fabrication' (déjà
+// engagée ailleurs) ni 'epuisee' — triées par date de réception croissante (premier arrivé,
+// premier engagé), cohérent avec une logique FIFO de stock physique.
+export async function getBobinesDisponibles(articleId: number) {
+  return db
+    .select()
+    .from(bobinesBopp)
+    .where(and(eq(bobinesBopp.articleId, articleId), inArray(bobinesBopp.statut, ['disponible', 'entamee'])))
+    .orderBy(asc(bobinesBopp.dateReception))
+}
+
+export async function getBobinesList() {
+  const rows = await db
+    .select({
+      id: bobinesBopp.id,
+      articleId: bobinesBopp.articleId,
+      articleName: articles.name,
+      identifiantInterne: bobinesBopp.identifiantInterne,
+      numeroLot: bobinesBopp.numeroLot,
+      numeroFournisseur: bobinesBopp.numeroFournisseur,
+      poidsKg: bobinesBopp.poidsKg,
+      metragePropre: bobinesBopp.metragePropre,
+      finition: bobinesBopp.finition,
+      couleurImpression: bobinesBopp.couleurImpression,
+      module: bobinesBopp.module,
+      statut: bobinesBopp.statut,
+      dateReception: bobinesBopp.dateReception,
+      commentaire: bobinesBopp.commentaire,
+    })
+    .from(bobinesBopp)
+    .innerJoin(articles, eq(bobinesBopp.articleId, articles.id))
+    .orderBy(desc(bobinesBopp.dateReception))
+  return rows
+}
+
+// Calculateur inverse PVC électrique (§ cahier des charges) : à partir d'un nombre de cartons
+// souhaités, déduit les barres et emballages nécessaires et signale ce qui manque en stock. Pure
+// lecture — aucun mouvement de stock, même esprit que `getBesoinsFabricationList`.
+export async function getPlanificationPvc(modeleId: number, cartonsSouhaites: number) {
+  const [modele] = await db.select().from(modelesRuban).where(eq(modelesRuban.id, modeleId))
+  if (!modele) throw new Error('Modèle introuvable.')
+  if (modele.famille !== 'pvc_electrique') throw new Error('Ce calculateur ne concerne que la famille PVC électrique.')
+
+  const piecesNecessaires = cartonsSouhaites * modele.piecesParCarton
+  const barresNecessaires = Math.ceil(piecesNecessaires / modele.piecesParTour)
+  const cartonsEmballageNecessaires = cartonsSouhaites
+
+  const [stockBarres, stockEmballage] = await Promise.all([
+    db.select({ quantite: stockNiveaux.quantite }).from(stockNiveaux).where(eq(stockNiveaux.articleId, modele.bobineArticleId)),
+    db.select({ quantite: stockNiveaux.quantite }).from(stockNiveaux).where(eq(stockNiveaux.articleId, modele.cartonArticleId)),
+  ])
+  const stockBarresDisponible = stockBarres[0]?.quantite ?? 0
+  const stockEmballageDisponible = stockEmballage[0]?.quantite ?? 0
+
+  return {
+    piecesNecessaires,
+    barresNecessaires,
+    cartonsEmballageNecessaires,
+    stockBarresDisponible,
+    manqueBarres: Math.max(0, barresNecessaires - stockBarresDisponible),
+    stockEmballageDisponible,
+    manqueEmballage: Math.max(0, cartonsEmballageNecessaires - stockEmballageDisponible),
+  }
+}
+
+// Types de bobines sélectionnables à l'enregistrement : articles référencés comme `bobineArticleId`
+// par un modèle de ruban actif de famille 'bopp' — évite d'enregistrer une bobine pour un article
+// qui ne sert à aucune fabrication BOPP.
+export async function getBobineArticleOptions() {
+  const rows = await db
+    .selectDistinct({ id: articles.id, name: articles.name })
+    .from(modelesRuban)
+    .innerJoin(articles, eq(modelesRuban.bobineArticleId, articles.id))
+    .where(and(eq(modelesRuban.famille, 'bopp'), eq(modelesRuban.active, true)))
+    .orderBy(asc(articles.name))
+  return rows
 }

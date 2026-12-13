@@ -23,10 +23,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: 'Tous les nombres doivent être renseignés et positifs ou nuls.' }, { status: 400 })
   }
 
+  // Absent (non-BOPP) ou faux : la bobine reste "entamée" côté mutation — ignoré par
+  // enregistrerResultatFabrication quand la fabrication n'a pas de bobine engagée.
+  const bobineEpuisee = body.bobineEpuisee === true
+
   try {
     const fabrication = await enregistrerResultatFabrication(
       Number(id),
-      { toursTotal, toursDefectueux, piecesDefectueusesSupp, piecesDoctorRewinder, piecesPerdues, dateResultat },
+      { toursTotal, toursDefectueux, piecesDefectueusesSupp, piecesDoctorRewinder, piecesPerdues, dateResultat, bobineEpuisee },
       { userId: ctx.userId, userName: ctx.userName },
     )
     return NextResponse.json({ fabrication })

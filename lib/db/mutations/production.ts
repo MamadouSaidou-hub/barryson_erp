@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { db } from '../client'
-import { doctorRewinderDossiers, fabrications, modelesRuban, type ModeleRubanFamille } from '../schema'
+import { bobinesBopp, doctorRewinderDossiers, fabrications, modelesRuban, type ModeleRubanFamille } from '../schema'
 import { finalNumero, placeholderNumero } from '../numero'
 import { insertStockMouvement } from './stock'
 import type { Actor } from './audit'
@@ -14,7 +14,10 @@ export async function createModeleRuban(input: {
   name: string
   famille: ModeleRubanFamille
   largeurMm: number
-  longueurRouleauM: number
+  // N'a de sens que pour 'bopp' (longueur de la pièce finie à refendre depuis la bobine mère) —
+  // obligatoire pour cette famille, ignoré/null sinon (MSK/PVC n'ont pas de notion de refendage
+  // continu, cf. commentaire sur la table `modelesRuban`).
+  longueurRouleauM?: number
   piecesParTour: number
   piecesParCarton: number
   piecesParPaquet?: number
@@ -27,13 +30,17 @@ export async function createModeleRuban(input: {
   plastiqueArticleId?: number
   produitFiniArticleId: number
 }) {
+  if (input.famille === 'bopp' && !(input.longueurRouleauM && input.longueurRouleauM > 0)) {
+    throw new Error('La longueur de rouleau est obligatoire pour la famille BOPP.')
+  }
+
   const [modele] = await db
     .insert(modelesRuban)
     .values({
       name: input.name,
       famille: input.famille,
       largeurMm: input.largeurMm,
-      longueurRouleauM: input.longueurRouleauM,
+      longueurRouleauM: input.famille === 'bopp' ? input.longueurRouleauM : null,
       piecesParTour: input.piecesParTour,
       piecesParCarton: input.piecesParCarton,
       piecesParPaquet: input.piecesParPaquet ?? null,
@@ -55,7 +62,7 @@ export async function updateModeleRuban(
   input: {
     name?: string
     largeurMm?: number
-    longueurRouleauM?: number
+    longueurRouleauM?: number | null
     piecesParTour?: number
     piecesParCarton?: number
     piecesParPaquet?: number | null
@@ -80,8 +87,20 @@ export async function setModeleRubanActive(id: number, active: boolean) {
 // Fabrications (§5.5, §8)
 // ---------------------------------------------------------------------------
 
-export function calculerPrevision(input: { metrageEngage: number; longueurRouleauM: number; piecesParTour: number; piecesParCarton: number }) {
-  const toursComplets = Math.floor(input.metrageEngage / input.longueurRouleauM)
+export function calculerPrevision(input: {
+  famille: ModeleRubanFamille
+  // BOPP : métrage réel engagé (m) de la bobine sélectionnée. MSK/PVC : nombre d'unités engagées
+  // (bobines standards ou barres) — même champ, sens différent par famille (cf. commentaire sur
+  // `modelesRuban` dans schema.ts).
+  metrageEngage: number
+  longueurRouleauM: number | null
+  piecesParTour: number
+  piecesParCarton: number
+}) {
+  // BOPP refend une bobine mère en continu (tours = métrage / longueur de pièce finie). MSK/PVC
+  // n'ont pas de refendage : chaque unité engagée (bobine standard ou barre) produit directement
+  // un "tour" de pièces — le compte d'unités EST le nombre de tours.
+  const toursComplets = input.famille === 'bopp' ? Math.floor(input.metrageEngage / (input.longueurRouleauM as number)) : Math.floor(input.metrageEngage)
   const piecesTheoriques = toursComplets * input.piecesParTour
   const cartonsPrevision = Math.floor(piecesTheoriques / input.piecesParCarton)
   const piecesRestantesPrevision = piecesTheoriques - cartonsPrevision * input.piecesParCarton
@@ -102,6 +121,10 @@ export function calculerResultat(input: {
   // modèle, aucune consommation de plastique n'est calculée (pas de valeur inventée).
   piecesParPaquet?: number | null
   plastiqueKgParPaquet?: number | null
+  // Pièces conformes non conditionnées en carton complet lors d'une production précédente du même
+  // modèle, qui viennent compléter les cartons de cette séance (§ cahier des charges — "les pièces
+  // conformes restantes peuvent compléter des cartons lors des prochaines productions"). Défaut 0.
+  reliquatAvant?: number
 }) {
   const piecesBrutes = input.toursTotal * input.piecesParTour
   const piecesNonConformes = input.toursDefectueux * input.piecesParTour + input.piecesDefectueusesSupp
@@ -117,31 +140,86 @@ export function calculerResultat(input: {
   }
 
   const piecesConformes = piecesBrutes - piecesNonConformes
-  const cartonsReel = Math.floor(piecesConformes / input.piecesParCarton)
+  const piecesDisponiblesPourCartons = (input.reliquatAvant ?? 0) + piecesConformes
+  const cartonsReel = Math.floor(piecesDisponiblesPourCartons / input.piecesParCarton)
+  const nouveauReliquat = piecesDisponiblesPourCartons - cartonsReel * input.piecesParCarton
   const ecart = piecesConformes - input.piecesTheoriques
   const rendement = input.piecesTheoriques > 0 ? piecesConformes / input.piecesTheoriques : 0
 
   // Seules les pièces conformes sont groupées et filmées (celles envoyées au Doctor Rewinder ou
   // perdues ne sont jamais emballées). `ceil` : un paquet entamé consomme quand même son film.
+  // Volontairement basé sur `piecesConformes` de cette seule séance (pas le reliquat) — le cahier
+  // des charges ne demande le report que pour les cartons, pas pour l'étape de groupage.
   const paquetsReel = input.piecesParPaquet ? Math.ceil(piecesConformes / input.piecesParPaquet) : 0
   const plastiqueKgConsomme = input.plastiqueKgParPaquet ? paquetsReel * input.plastiqueKgParPaquet : 0
 
-  return { piecesBrutes, piecesNonConformes, piecesConformes, cartonsReel, ecart, rendement, paquetsReel, plastiqueKgConsomme }
+  return { piecesBrutes, piecesNonConformes, piecesConformes, cartonsReel, nouveauReliquat, ecart, rendement, paquetsReel, plastiqueKgConsomme }
 }
 
-export async function createFabrication(input: { modeleRubanId: number; metrageEngage: number; dateDebut: string }, actor: Actor) {
+export async function createFabrication(input: { modeleRubanId: number; bobineId?: number; metrageEngage: number; dateDebut: string }, actor: Actor) {
   if (input.metrageEngage <= 0) throw new Error('Le métrage engagé doit être strictement positif.')
 
   return db.transaction(async (tx) => {
     const [modele] = await tx.select().from(modelesRuban).where(eq(modelesRuban.id, input.modeleRubanId))
     if (!modele) throw new Error('Modèle de ruban introuvable.')
 
-    // Consomme 1 rouleau de la bobine choisie dès l'ouverture de la fabrication — c'est le moment
-    // où la bobine physique est réellement engagée sur la rembobineuse.
+    // MSK/PVC : `metrageEngage` est un compte d'unités (bobines standards ou barres), forcément
+    // entier — contrairement au BOPP où c'est un vrai métrage, potentiellement fractionnaire.
+    if (modele.famille !== 'bopp' && !Number.isInteger(input.metrageEngage)) {
+      throw new Error('Le nombre de bobines/barres engagées doit être un nombre entier.')
+    }
+
+    // Seule la famille BOPP engage une bobine individuellement suivie (lot/n° fournisseur/métrage
+    // réel) — les autres familles restent sur le comptage agrégé historique, comportement inchangé.
+    if (modele.famille === 'bopp') {
+      if (!input.bobineId) throw new Error('Choisissez la bobine engagée.')
+
+      const [bobine] = await tx.select().from(bobinesBopp).where(eq(bobinesBopp.id, input.bobineId)).for('update')
+      if (!bobine) throw new Error('Bobine introuvable.')
+      if (bobine.articleId !== modele.bobineArticleId) throw new Error('Cette bobine ne correspond pas au type attendu par ce modèle.')
+      if (bobine.statut !== 'disponible' && bobine.statut !== 'entamee') throw new Error('Cette bobine n’est pas disponible pour une nouvelle fabrication.')
+
+      const premiereUtilisation = bobine.statut === 'disponible'
+
+      // Une bobine fraîche sort du compte "disponible" de l'article ; une bobine déjà entamée en
+      // est déjà sortie, donc aucun mouvement supplémentaire n'est émis pour elle.
+      if (premiereUtilisation) {
+        await insertStockMouvement(tx, {
+          articleId: modele.bobineArticleId,
+          type: 'sortie_manuelle',
+          quantite: 1,
+          motif: `Bobine ${bobine.identifiantInterne} engagée en fabrication`,
+          actor,
+        })
+      }
+
+      await tx.update(bobinesBopp).set({ statut: 'en_fabrication' }).where(eq(bobinesBopp.id, bobine.id))
+
+      const [fabrication] = await tx
+        .insert(fabrications)
+        .values({
+          numero: placeholderNumero(),
+          modeleRubanId: input.modeleRubanId,
+          bobineId: bobine.id,
+          bobinePremiereUtilisation: premiereUtilisation,
+          metrageEngage: input.metrageEngage,
+          dateDebut: input.dateDebut,
+          etat: 'ouverte',
+        })
+        .returning()
+
+      fabrication.numero = finalNumero('FAB', fabrication.id)
+      await tx.update(fabrications).set({ numero: fabrication.numero }).where(eq(fabrications.id, fabrication.id))
+
+      return fabrication
+    }
+
+    // Consomme autant d'unités (bobines standards MSK ou barres PVC) que saisi, dès l'ouverture de
+    // la fabrication — c'est le moment où la matière est réellement engagée sur la machine.
     await insertStockMouvement(tx, {
       articleId: modele.bobineArticleId,
       type: 'sortie_manuelle',
-      quantite: 1,
+      quantite: input.metrageEngage,
       motif: 'Engagée en fabrication',
       actor,
     })
@@ -173,15 +251,34 @@ export async function annulerFabrication(id: number, actor: Actor, reason?: stri
     const [modele] = await tx.select().from(modelesRuban).where(eq(modelesRuban.id, fabrication.modeleRubanId))
     if (!modele) throw new Error('Modèle de ruban introuvable.')
 
-    // Restitue le rouleau de bobine consommé à l'ouverture — jamais d'édition du mouvement
-    // d'origine, toujours un mouvement compensatoire qui garde la trace des deux événements.
-    await insertStockMouvement(tx, {
-      articleId: modele.bobineArticleId,
-      type: 'entree_manuelle',
-      quantite: 1,
-      motif: reason ?? 'Fabrication annulée',
-      actor,
-    })
+    if (fabrication.bobineId) {
+      // Remet la bobine à son statut d'avant engagement : seule une bobine qui sortait du compte
+      // "disponible" à l'engagement y retourne (avec le mouvement compensatoire qui va avec) —
+      // une bobine déjà entamée avant cette séance redevient simplement "entamee", sans mouvement.
+      if (fabrication.bobinePremiereUtilisation) {
+        await insertStockMouvement(tx, {
+          articleId: modele.bobineArticleId,
+          type: 'entree_manuelle',
+          quantite: 1,
+          motif: reason ?? 'Fabrication annulée',
+          actor,
+        })
+      }
+      await tx
+        .update(bobinesBopp)
+        .set({ statut: fabrication.bobinePremiereUtilisation ? 'disponible' : 'entamee' })
+        .where(eq(bobinesBopp.id, fabrication.bobineId))
+    } else {
+      // Restitue les unités consommées à l'ouverture — jamais d'édition du mouvement d'origine,
+      // toujours un mouvement compensatoire qui garde la trace des deux événements.
+      await insertStockMouvement(tx, {
+        articleId: modele.bobineArticleId,
+        type: 'entree_manuelle',
+        quantite: fabrication.metrageEngage,
+        motif: reason ?? 'Fabrication annulée',
+        actor,
+      })
+    }
 
     const [updated] = await tx.update(fabrications).set({ etat: 'annulee' }).where(eq(fabrications.id, id)).returning()
     return updated
@@ -190,7 +287,18 @@ export async function annulerFabrication(id: number, actor: Actor, reason?: stri
 
 export async function enregistrerResultatFabrication(
   id: number,
-  input: { toursTotal: number; toursDefectueux: number; piecesDefectueusesSupp: number; piecesDoctorRewinder: number; piecesPerdues: number; dateResultat: string },
+  input: {
+    toursTotal: number
+    toursDefectueux: number
+    piecesDefectueusesSupp: number
+    piecesDoctorRewinder: number
+    piecesPerdues: number
+    dateResultat: string
+    // Pertinent seulement si la fabrication a engagé une bobine individuelle (famille BOPP) ;
+    // ignoré sinon. Pas de valeur par défaut ici — la route API tranche l'absence (cf. commentaire
+    // dans app/api/fabrications/[id]/resultat/route.ts).
+    bobineEpuisee?: boolean
+  },
   actor: Actor,
 ) {
   return db.transaction(async (tx) => {
@@ -202,6 +310,7 @@ export async function enregistrerResultatFabrication(
     if (!modele) throw new Error('Modèle de ruban introuvable.')
 
     const { piecesTheoriques } = calculerPrevision({
+      famille: modele.famille,
       metrageEngage: fabrication.metrageEngage,
       longueurRouleauM: modele.longueurRouleauM,
       piecesParTour: modele.piecesParTour,
@@ -209,7 +318,7 @@ export async function enregistrerResultatFabrication(
     })
 
     // Lève avant toute écriture si le compte n'y est pas (contrôle bloquant §8).
-    const { piecesBrutes, piecesConformes, cartonsReel, plastiqueKgConsomme } = calculerResultat({
+    const { piecesBrutes, piecesConformes, cartonsReel, nouveauReliquat, plastiqueKgConsomme } = calculerResultat({
       toursTotal: input.toursTotal,
       toursDefectueux: input.toursDefectueux,
       piecesDefectueusesSupp: input.piecesDefectueusesSupp,
@@ -220,6 +329,7 @@ export async function enregistrerResultatFabrication(
       piecesTheoriques,
       piecesParPaquet: modele.piecesParPaquet,
       plastiqueKgParPaquet: modele.plastiqueKgParPaquet,
+      reliquatAvant: modele.reliquatPieces,
     })
 
     await insertStockMouvement(tx, {
@@ -273,6 +383,18 @@ export async function enregistrerResultatFabrication(
       })
     }
 
+    if (fabrication.bobineId) {
+      await tx
+        .update(bobinesBopp)
+        .set({ statut: input.bobineEpuisee ? 'epuisee' : 'entamee' })
+        .where(eq(bobinesBopp.id, fabrication.bobineId))
+    }
+
+    // Reporte le reliquat pour la prochaine fabrication de ce modèle, et garde une trace du
+    // reliquat d'entrée sur cette fabrication (fait d'entrée, pas une valeur dérivée — cf.
+    // commentaire sur `fabrications.reliquatAvant` dans schema.ts).
+    await tx.update(modelesRuban).set({ reliquatPieces: nouveauReliquat }).where(eq(modelesRuban.id, modele.id))
+
     const [updated] = await tx
       .update(fabrications)
       .set({
@@ -282,6 +404,7 @@ export async function enregistrerResultatFabrication(
         piecesDefectueusesSupp: input.piecesDefectueusesSupp,
         piecesDoctorRewinder: input.piecesDoctorRewinder,
         piecesPerdues: input.piecesPerdues,
+        reliquatAvant: modele.reliquatPieces,
         dateResultat: input.dateResultat,
       })
       .where(eq(fabrications.id, id))

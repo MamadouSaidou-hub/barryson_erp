@@ -14,7 +14,7 @@ type Modele = {
   name: string
   famille: 'bopp' | 'pvc_electrique' | 'masquage'
   largeurMm: number
-  longueurRouleauM: number
+  longueurRouleauM: number | null
   piecesParTour: number
   piecesParCarton: number
   piecesParPaquet: number | null
@@ -93,7 +93,7 @@ function NewModeleForm({ articleOptions, onCreated }: { articleOptions: ArticleO
           name,
           famille,
           largeurMm,
-          longueurRouleauM,
+          longueurRouleauM: famille === 'bopp' ? longueurRouleauM : undefined,
           piecesParTour,
           piecesParCarton,
           piecesParPaquet: piecesParPaquet || undefined,
@@ -133,8 +133,17 @@ function NewModeleForm({ articleOptions, onCreated }: { articleOptions: ArticleO
       </div>
       <div className="form-row">
         <div className="form-field"><label>Largeur (mm)</label><input required type="number" value={largeurMm} onChange={(event) => setLargeurMm(event.target.value)} /></div>
-        <div className="form-field"><label>Longueur de rouleau (m)</label><input required type="number" value={longueurRouleauM} onChange={(event) => setLongueurRouleauM(event.target.value)} /></div>
+        {famille === 'bopp' && (
+          <div className="form-field"><label>Longueur de rouleau (m)</label><input required type="number" value={longueurRouleauM} onChange={(event) => setLongueurRouleauM(event.target.value)} /></div>
+        )}
       </div>
+      {famille !== 'bopp' && (
+        <p className="form-hint">
+          {famille === 'masquage'
+            ? 'Famille MSK : pas de longueur de rouleau — les bobines standards sont engagées par quantité.'
+            : 'Famille PVC électrique : pas de longueur de rouleau — "pièces par tour" représente ici les pièces obtenues par barre.'}
+        </p>
+      )}
       <div className="form-row">
         <div className="form-field"><label>Pièces par tour</label><input required type="number" value={piecesParTour} onChange={(event) => setPiecesParTour(event.target.value)} /></div>
         <div className="form-field"><label>Pièces par carton</label><input required type="number" value={piecesParCarton} onChange={(event) => setPiecesParCarton(event.target.value)} /></div>
@@ -293,7 +302,7 @@ export function ModelesRubanView() {
                 <tr key={modele.id}>
                   <td>{modele.name}</td>
                   <td>{FAMILLE_LABELS[modele.famille]}</td>
-                  <td>{modele.largeurMm} mm × {modele.longueurRouleauM} m</td>
+                  <td>{modele.largeurMm} mm{modele.longueurRouleauM !== null ? ` × ${modele.longueurRouleauM} m` : ''}</td>
                   <td>{modele.piecesParTour}</td>
                   <td>{modele.piecesParCarton}</td>
                   <td className="cell-secondary">

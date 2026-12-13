@@ -3,6 +3,7 @@ import { eq, inArray } from 'drizzle-orm'
 import { db } from '../lib/db/client'
 import {
   articles,
+  bobinesBopp,
   doctorRewinderDossiers,
   fabrications,
   modelesRuban,
@@ -11,6 +12,7 @@ import {
 } from '../lib/db/schema'
 import { createArticle } from '../lib/db/mutations/articles'
 import { recordManualStockMovement } from '../lib/db/mutations/stock'
+import { registerBobineBopp } from '../lib/db/mutations/bobines'
 import {
   annulerFabrication,
   createFabrication,
@@ -21,6 +23,27 @@ import {
 
 const runId = `test-${Date.now()}-${Math.floor(Math.random() * 1000)}`
 const actor = { userId: `${runId}-user`, userName: 'Test Production' }
+
+// Famille 'bopp' exige désormais une bobine individuellement suivie (cf. createFabrication) — un
+// numéro de lot distinct à chaque appel pour ne jamais réutiliser une bobine déjà engagée.
+let bobineCounter = 0
+async function freshBobine(articleId: number) {
+  bobineCounter += 1
+  const bobine = await registerBobineBopp(
+    {
+      articleId,
+      numeroLot: `${runId}-lot`,
+      numeroFournisseur: `${bobineCounter}`,
+      poidsKg: 50,
+      metragePropre: 3900,
+      finition: 'transparent_clair',
+      module: '45',
+      dateReception: '2026-01-01',
+    },
+    actor,
+  )
+  return bobine.id
+}
 
 let bobineId: number
 let tubeId: number
@@ -62,6 +85,7 @@ afterAll(async () => {
   await db.delete(doctorRewinderDossiers).where(inArray(doctorRewinderDossiers.fabricationId, fabricationIds))
   if (fabricationIds.length > 0) await db.delete(fabrications).where(inArray(fabrications.id, fabricationIds))
   await db.delete(modelesRuban).where(eq(modelesRuban.id, modeleId))
+  await db.delete(bobinesBopp).where(eq(bobinesBopp.articleId, bobineId))
   await db.delete(stockMouvements).where(inArray(stockMouvements.articleId, [bobineId, tubeId, cartonId, produitFiniId]))
   await db.delete(stockNiveaux).where(inArray(stockNiveaux.articleId, [bobineId, tubeId, cartonId, produitFiniId]))
   await db.delete(articles).where(inArray(articles.id, [bobineId, tubeId, cartonId, produitFiniId]))
@@ -73,11 +97,12 @@ describe('calcul de prévision (§8, cas de test §15.7)', () => {
     { metrage: 4000, toursComplets: 160, piecesTheoriques: 4480, cartons: 49, restantes: 70 },
     { metrage: 4100, toursComplets: 164, piecesTheoriques: 4592, cartons: 51, restantes: 2 },
   ])('$metrage m → $toursComplets tours, $piecesTheoriques pièces, $cartons cartons + $restantes', async ({ metrage, toursComplets, piecesTheoriques, cartons, restantes }) => {
-    const fabrication = await createFabrication({ modeleRubanId: modeleId, metrageEngage: metrage, dateDebut: '2026-01-01' }, actor)
+    const bobine = await freshBobine(bobineId)
+    const fabrication = await createFabrication({ modeleRubanId: modeleId, bobineId: bobine, metrageEngage: metrage, dateDebut: '2026-01-01' }, actor)
     fabricationIds.push(fabrication.id)
 
     const { calculerPrevision } = await import('../lib/db/mutations/production')
-    const prevision = calculerPrevision({ metrageEngage: metrage, longueurRouleauM: 25, piecesParTour: 28, piecesParCarton: 90 })
+    const prevision = calculerPrevision({ famille: 'bopp', metrageEngage: metrage, longueurRouleauM: 25, piecesParTour: 28, piecesParCarton: 90 })
 
     expect(prevision.toursComplets).toBe(toursComplets)
     expect(prevision.piecesTheoriques).toBe(piecesTheoriques)
@@ -88,8 +113,9 @@ describe('calcul de prévision (§8, cas de test §15.7)', () => {
 
 describe('createFabrication', () => {
   it('consomme un rouleau de la bobine à la création', async () => {
+    const bobine = await freshBobine(bobineId)
     const [before] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, bobineId))
-    const fabrication = await createFabrication({ modeleRubanId: modeleId, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
+    const fabrication = await createFabrication({ modeleRubanId: modeleId, bobineId: bobine, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
     fabricationIds.push(fabrication.id)
     const [after] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, bobineId))
     expect(after.quantite).toBe(before.quantite - 1)
@@ -97,19 +123,47 @@ describe('createFabrication', () => {
 })
 
 describe('annulerFabrication', () => {
-  it('restitue le rouleau consommé', async () => {
+  it('restitue le rouleau consommé et remet la bobine disponible', async () => {
+    const bobine = await freshBobine(bobineId)
     const [before] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, bobineId))
-    const fabrication = await createFabrication({ modeleRubanId: modeleId, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
+    const fabrication = await createFabrication({ modeleRubanId: modeleId, bobineId: bobine, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
     fabricationIds.push(fabrication.id)
     await annulerFabrication(fabrication.id, actor)
     const [after] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, bobineId))
     expect(after.quantite).toBe(before.quantite)
+
+    const [bobineRow] = await db.select().from(bobinesBopp).where(eq(bobinesBopp.id, bobine))
+    expect(bobineRow.statut).toBe('disponible')
+  })
+
+  it('une bobine déjà entamée avant la séance redevient "entamee" sans mouvement de stock à l’annulation', async () => {
+    const bobine = await freshBobine(bobineId)
+    const premiere = await createFabrication({ modeleRubanId: modeleId, bobineId: bobine, metrageEngage: 2000, dateDebut: '2026-01-01' }, actor)
+    fabricationIds.push(premiere.id)
+    await enregistrerResultatFabrication(
+      premiere.id,
+      { toursTotal: 10, toursDefectueux: 0, piecesDefectueusesSupp: 0, piecesDoctorRewinder: 0, piecesPerdues: 0, dateResultat: '2026-01-01', bobineEpuisee: false },
+      actor,
+    )
+    const [entameeRow] = await db.select().from(bobinesBopp).where(eq(bobinesBopp.id, bobine))
+    expect(entameeRow.statut).toBe('entamee')
+
+    const [before] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, bobineId))
+    const seconde = await createFabrication({ modeleRubanId: modeleId, bobineId: bobine, metrageEngage: 500, dateDebut: '2026-01-02' }, actor)
+    fabricationIds.push(seconde.id)
+    await annulerFabrication(seconde.id, actor)
+    const [after] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, bobineId))
+    expect(after.quantite).toBe(before.quantite)
+
+    const [bobineRow] = await db.select().from(bobinesBopp).where(eq(bobinesBopp.id, bobine))
+    expect(bobineRow.statut).toBe('entamee')
   })
 })
 
 describe('enregistrerResultatFabrication', () => {
   it("refuse un résultat incohérent (double comptage ou omission) et n'écrit rien", async () => {
-    const fabrication = await createFabrication({ modeleRubanId: modeleId, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
+    const bobine = await freshBobine(bobineId)
+    const fabrication = await createFabrication({ modeleRubanId: modeleId, bobineId: bobine, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
     fabricationIds.push(fabrication.id)
 
     await expect(
@@ -125,7 +179,8 @@ describe('enregistrerResultatFabrication', () => {
   })
 
   it('un résultat cohérent met à jour le stock et crée un dossier Doctor Rewinder', async () => {
-    const fabrication = await createFabrication({ modeleRubanId: modeleId, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
+    const bobine = await freshBobine(bobineId)
+    const fabrication = await createFabrication({ modeleRubanId: modeleId, bobineId: bobine, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
     fabricationIds.push(fabrication.id)
 
     const [produitAvant] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, produitFiniId))
@@ -150,7 +205,8 @@ describe('enregistrerResultatFabrication', () => {
 
 describe('enregistrerRetourDoctorRewinder', () => {
   it('refuse un retour dont le total ne correspond pas, puis accepte le retour correct et incrémente le stock', async () => {
-    const fabrication = await createFabrication({ modeleRubanId: modeleId, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
+    const bobine = await freshBobine(bobineId)
+    const fabrication = await createFabrication({ modeleRubanId: modeleId, bobineId: bobine, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
     fabricationIds.push(fabrication.id)
     await enregistrerResultatFabrication(
       fabrication.id,
@@ -208,7 +264,8 @@ describe('groupage et consommation de plastique rétractable', () => {
   })
 
   it('consomme le plastique rétractable au prorata des paquets réellement formés avec les pièces conformes', async () => {
-    const fabrication = await createFabrication({ modeleRubanId: modeleGroupageId, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
+    const bobine = await freshBobine(bobineId)
+    const fabrication = await createFabrication({ modeleRubanId: modeleGroupageId, bobineId: bobine, metrageEngage: 3900, dateDebut: '2026-01-01' }, actor)
     fabricationGroupageIds.push(fabrication.id)
 
     const [plastiqueAvant] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, plastiqueId))

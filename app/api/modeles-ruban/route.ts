@@ -29,7 +29,8 @@ export async function POST(request: NextRequest) {
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   const famille = body.famille
   const largeurMm = Number(body.largeurMm)
-  const longueurRouleauM = Number(body.longueurRouleauM)
+  // N'a de sens que pour 'bopp' — absent/vide pour les autres familles (cf. createModeleRuban).
+  const longueurRouleauM = body.longueurRouleauM !== undefined && body.longueurRouleauM !== '' ? Number(body.longueurRouleauM) : undefined
   const piecesParTour = Number(body.piecesParTour)
   const piecesParCarton = Number(body.piecesParCarton)
   const bobineArticleId = Number(body.bobineArticleId)
@@ -39,8 +40,11 @@ export async function POST(request: NextRequest) {
 
   if (!name) return NextResponse.json({ error: 'Le nom est obligatoire.' }, { status: 400 })
   if (!modeleRubanFamilles.includes(famille)) return NextResponse.json({ error: 'Famille invalide.' }, { status: 400 })
-  if (![largeurMm, longueurRouleauM, piecesParTour, piecesParCarton].every((n) => Number.isFinite(n) && n > 0)) {
-    return NextResponse.json({ error: 'Largeur, longueur de rouleau, pièces par tour et pièces par carton doivent être positifs.' }, { status: 400 })
+  if (![largeurMm, piecesParTour, piecesParCarton].every((n) => Number.isFinite(n) && n > 0)) {
+    return NextResponse.json({ error: 'Largeur, pièces par tour et pièces par carton doivent être positifs.' }, { status: 400 })
+  }
+  if (famille === 'bopp' && !(longueurRouleauM && longueurRouleauM > 0)) {
+    return NextResponse.json({ error: 'La longueur de rouleau est obligatoire pour la famille BOPP.' }, { status: 400 })
   }
   if (![bobineArticleId, tubeArticleId, cartonArticleId, produitFiniArticleId].every((n) => Number.isFinite(n))) {
     return NextResponse.json({ error: 'Choisissez un article pour la bobine, le tube, le carton et le produit fini.' }, { status: 400 })
