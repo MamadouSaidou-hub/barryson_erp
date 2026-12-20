@@ -363,11 +363,14 @@ export async function enregistrerResultatFabrication(
       })
     }
 
-    if (piecesConformes > 0) {
+    // Le produit fini se compte en CARTONS complets (§ cahier des charges). Les rouleaux conformes
+    // qui ne remplissent pas un carton restent en « produits non conditionnés » (le reliquat du
+    // modèle), reportés à la prochaine fabrication — ils n'entrent pas en stock produit fini.
+    if (cartonsReel > 0) {
       await insertStockMouvement(tx, {
         articleId: modele.produitFiniArticleId,
         type: 'transformation',
-        quantite: piecesConformes,
+        quantite: cartonsReel,
         motif: `Fabrication ${fabrication.numero}`,
         actor,
         date: input.dateResultat,
@@ -440,15 +443,26 @@ export async function enregistrerRetourDoctorRewinder(dossierId: number, input: 
 
     const dateRetour = new Date().toISOString().slice(0, 10)
 
+    // Les rouleaux récupérés sont des rouleaux non conditionnés : ils rejoignent le reliquat du
+    // modèle, et seuls les cartons complets ainsi formés entrent en stock produit fini (qui se
+    // compte en cartons). Le reste reste en reliquat pour la prochaine fois.
     if (input.quantiteRecuperee > 0) {
-      await insertStockMouvement(tx, {
-        articleId: modele.produitFiniArticleId,
-        type: 'transformation',
-        quantite: input.quantiteRecuperee,
-        motif: `Retour Doctor Rewinder — ${fabrication.numero}`,
-        actor,
-        date: dateRetour,
-      })
+      const total = modele.reliquatPieces + input.quantiteRecuperee
+      const cartonsFormes = Math.floor(total / modele.piecesParCarton)
+      const reste = total - cartonsFormes * modele.piecesParCarton
+
+      if (cartonsFormes > 0) {
+        await insertStockMouvement(tx, {
+          articleId: modele.produitFiniArticleId,
+          type: 'transformation',
+          quantite: cartonsFormes,
+          motif: `Retour Doctor Rewinder — ${fabrication.numero}`,
+          actor,
+          date: dateRetour,
+        })
+      }
+
+      await tx.update(modelesRuban).set({ reliquatPieces: reste }).where(eq(modelesRuban.id, modele.id))
     }
 
     const [updated] = await tx

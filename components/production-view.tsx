@@ -47,6 +47,7 @@ type Fabrication = {
   piecesParCarton: number
   piecesParPaquet: number | null
   plastiqueKgParPaquet: number | null
+  produitFiniArticleId: number
   tubeArticleId: number
   cartonArticleId: number
   plastiqueArticleId: number | null
@@ -283,7 +284,13 @@ function ResultatForm({ fabrication, articleOptions, onDone }: { fabrication: Fa
 
       {total > 0 && coherent && (
         <div className="table-panel" style={{ padding: 14, marginBottom: 14, background: 'var(--surface-alt)' }}>
-          <p className="section-title" style={{ marginBottom: 8 }}>À la validation, ceci sera consommé du stock</p>
+          <p className="section-title" style={{ marginBottom: 8 }}>À la validation</p>
+          <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>Entre en stock produit fini :</p>
+          <ul style={{ margin: '0 0 10px', paddingLeft: 18, fontSize: 12, color: 'var(--text)' }}>
+            <li><strong>{cartonsReel} carton(s)</strong> — {articleName(fabrication.produitFiniArticleId)}</li>
+            {nouveauReliquat > 0 && <li style={{ color: 'var(--muted)' }}>{nouveauReliquat} rouleau(x) non conditionné(s) — mis de côté, complèteront le prochain carton</li>}
+          </ul>
+          <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>Consommé du stock :</p>
           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: 'var(--text)' }}>
             <li>{piecesBrutes} tube(s)/mandrin(s) — {articleName(fabrication.tubeArticleId)}</li>
             {cartonsReel > 0 && <li>{cartonsReel} carton(s) vide(s) — {articleName(fabrication.cartonArticleId)}</li>}
@@ -293,7 +300,6 @@ function ResultatForm({ fabrication, articleOptions, onDone }: { fabrication: Fa
               <li style={{ color: 'var(--faint)' }}>Plastique rétractable : non configuré pour ce modèle (voir Réglages → Modèles de ruban)</li>
             )}
           </ul>
-          {nouveauReliquat > 0 && <p style={{ margin: '8px 0 0', fontSize: 12 }}>Nouveau reliquat après cette séance : {nouveauReliquat} pièces, reportées à la prochaine fabrication.</p>}
         </div>
       )}
 
@@ -414,7 +420,10 @@ export function ProductionView() {
   }
 
   function handleLancerBesoin(besoin: BesoinFabrication, modele: Modele) {
-    const toursNecessaires = Math.ceil(besoin.manque / modele.piecesParTour)
+    // `besoin.manque` est un nombre de cartons (le produit fini se compte en cartons) — le convertir
+    // en rouleaux avant d'en déduire les tours nécessaires.
+    const piecesManquantes = besoin.manque * modele.piecesParCarton
+    const toursNecessaires = Math.ceil(piecesManquantes / modele.piecesParTour)
     const metrageSuggere = modele.famille === 'bopp' ? toursNecessaires * (modele.longueurRouleauM as number) : toursNecessaires
     setBesoinPrefill({ modeleId: modele.id, metrage: metrageSuggere })
     setNewOpen(true)

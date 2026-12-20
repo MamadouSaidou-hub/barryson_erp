@@ -184,6 +184,9 @@ describe('enregistrerResultatFabrication', () => {
     fabricationIds.push(fabrication.id)
 
     const [produitAvant] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, produitFiniId))
+    // Le produit fini se compte en cartons : l'entrée dépend du reliquat courant du modèle (qui a
+    // pu bouger lors des tests précédents), donc on le lit pour calculer l'attendu de façon robuste.
+    const [modeleAvant] = await db.select().from(modelesRuban).where(eq(modelesRuban.id, modeleId))
 
     const updated = await enregistrerResultatFabrication(
       fabrication.id,
@@ -194,7 +197,8 @@ describe('enregistrerResultatFabrication', () => {
 
     const [produitApres] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, produitFiniId))
     // piecesBrutes = 156*28 = 4368 ; nonConformes = 2*28+5 = 61 ; conformes = 4307
-    expect(produitApres.quantite).toBe((produitAvant?.quantite ?? 0) + 4307)
+    const cartonsAttendus = Math.floor((modeleAvant.reliquatPieces + 4307) / 90)
+    expect(produitApres.quantite).toBe((produitAvant?.quantite ?? 0) + cartonsAttendus)
 
     const [dossier] = await db.select().from(doctorRewinderDossiers).where(eq(doctorRewinderDossiers.fabricationId, fabrication.id))
     expect(dossier).toBeDefined()
@@ -218,11 +222,15 @@ describe('enregistrerRetourDoctorRewinder', () => {
     await expect(enregistrerRetourDoctorRewinder(dossier.id, { quantiteRecuperee: 25, quantitePerdue: 10 }, actor)).rejects.toThrow(/total ne correspond pas/i)
 
     const [produitAvant] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, produitFiniId))
+    // Les rouleaux récupérés passent par le reliquat ; seuls les cartons complets ainsi formés
+    // entrent en stock produit fini (compté en cartons).
+    const [modeleAvantRetour] = await db.select().from(modelesRuban).where(eq(modelesRuban.id, modeleId))
+    const cartonsFormes = Math.floor((modeleAvantRetour.reliquatPieces + 30) / 90)
     const closed = await enregistrerRetourDoctorRewinder(dossier.id, { quantiteRecuperee: 30, quantitePerdue: 10 }, actor)
     expect(closed.statut).toBe('cloture')
 
     const [produitApres] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, produitFiniId))
-    expect(produitApres.quantite).toBe(produitAvant.quantite + 30)
+    expect(produitApres.quantite).toBe(produitAvant.quantite + cartonsFormes)
   })
 })
 

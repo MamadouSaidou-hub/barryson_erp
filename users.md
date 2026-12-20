@@ -23,7 +23,6 @@ npx tsx lib/db/seed.ts         # crée les 5 comptes de rôle + données de dém
 
 Ces scripts sont idempotents (ils sautent les comptes déjà existants).
 
-## Serveurs locaux pour la présentation
+## Serveur local
 
 - `http://localhost:3000` — version actuelle (`main`), nouveau design (vert Barryson).
-- `http://localhost:3002` — version de démo figée avant le rebranding (commit `56182cb`), ancien design bleu marine, dossier `barryson-usine-demo`.

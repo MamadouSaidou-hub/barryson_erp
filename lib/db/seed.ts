@@ -93,10 +93,10 @@ const SEED_ARTICLES = [
     code: 'PF-BSG30-45X25',
     name: 'BSG 30 — 45 mm × 25 m (carton de 90)',
     level: 'produit_fini' as const,
-    // Compté en pièces, pas en cartons : un lot de production ne tombe presque jamais sur un
-    // nombre exact de cartons pleins, donc compter en pièces évite de perdre le reliquat à
-    // chaque lot (nombre de cartons pleins = pièces ÷ pièces par carton, calculé à la volée).
-    unit: 'piece' as const,
+    // Compté en CARTONS complets (§ cahier des charges) : c'est l'unité de vente. Les rouleaux qui
+    // ne remplissent pas un carton restent en « produits non conditionnés » (le reliquat du modèle)
+    // et complètent le carton de la prochaine fabrication.
+    unit: 'carton' as const,
     catalogue: null,
   },
   // Données de test supplémentaires (§6.2/§8) : quelques autres modèles réels de l'usine, pour
@@ -119,28 +119,28 @@ const SEED_ARTICLES = [
     code: 'PF-BSG48-48X50',
     name: 'BSG 48 — 48 mm × 50 m (carton de 60)',
     level: 'produit_fini' as const,
-    unit: 'piece' as const,
+    unit: 'carton' as const,
     catalogue: null,
   },
   {
     code: 'PF-BSG24-24X40',
     name: 'BSG 24 transparent — 24 mm × 40 m (carton de 120)',
     level: 'produit_fini' as const,
-    unit: 'piece' as const,
+    unit: 'carton' as const,
     catalogue: null,
   },
   {
     code: 'PF-PVC-19X10',
     name: 'Ruban PVC électrique — 19 mm × 10 m (carton de 100)',
     level: 'produit_fini' as const,
-    unit: 'piece' as const,
+    unit: 'carton' as const,
     catalogue: null,
   },
   {
     code: 'PF-MASQ-24X40',
     name: 'Ruban de masquage — 24 mm × 40 m (carton de 72)',
     level: 'produit_fini' as const,
-    unit: 'piece' as const,
+    unit: 'carton' as const,
     catalogue: null,
   },
 ]

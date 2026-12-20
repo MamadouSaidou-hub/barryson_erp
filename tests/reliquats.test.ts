@@ -75,6 +75,8 @@ describe('reliquat reporté d’une fabrication à l’autre (même modèle)', (
   it('la deuxième fabrication inclut le reliquat de la première dans son calcul de cartons', async () => {
     // 1 tour = 28 pièces, pieces par carton = 90.
     // Première fabrication : 3 tours → 84 pièces conformes → 0 carton complet, reliquat 84.
+    const [pfAvant] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, produitFiniId))
+
     const bobine1 = await freshBobine()
     const f1 = await createFabrication({ modeleRubanId: modeleId, bobineId: bobine1, metrageEngage: 75, dateDebut: '2026-01-01' }, actor)
     fabricationIds.push(f1.id)
@@ -87,6 +89,10 @@ describe('reliquat reporté d’une fabrication à l’autre (même modèle)', (
 
     const [modeleApres1] = await db.select().from(modelesRuban).where(eq(modelesRuban.id, modeleId))
     expect(modeleApres1.reliquatPieces).toBe(84)
+
+    // 84 rouleaux conformes ne remplissent aucun carton (90/carton) → 0 carton en stock produit fini.
+    const [pfApres1] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, produitFiniId))
+    expect(pfApres1?.quantite ?? 0).toBe(pfAvant?.quantite ?? 0)
 
     // Deuxième fabrication : 1 tour → 28 pièces conformes. Disponible pour cartons = 84 + 28 = 112.
     // 112 / 90 = 1 carton complet, reliquat 22.
@@ -109,5 +115,9 @@ describe('reliquat reporté d’une fabrication à l’autre (même modèle)', (
     // Un seul carton consommé pour cette deuxième fabrication (le reliquat a permis de le former).
     const [cartonApres] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, cartonId))
     expect(cartonAvant.quantite - cartonApres.quantite).toBe(1)
+
+    // Et ce carton complet entre bien en stock produit fini (compté en cartons) : +1 au total.
+    const [pfApres2] = await db.select().from(stockNiveaux).where(eq(stockNiveaux.articleId, produitFiniId))
+    expect(pfApres2.quantite).toBe((pfAvant?.quantite ?? 0) + 1)
   })
 })
